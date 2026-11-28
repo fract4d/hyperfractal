@@ -1,12 +1,54 @@
 # hyperfractal
-Experiment for a new fractal generation program. Not functional yet
+An incremental CPU Mandelbrot viewer. Configurable fractal exploration is under
+development.
 
 ## Running
 
-Run `cargo run` to open the Hello UI in a desktop window. The application uses
+Run `cargo run --release` to open the Mandelbrot image in a desktop window.
+Completed tiles appear while background workers calculate the remaining image.
+Press **R** to cancel the current calculation and restart it. The window remains
+interactive during rendering; resizing scales the image without recalculating it.
+
+The application uses
 `dear-app` to manage winit window/input handling and WGPU 30 rendering,
 including managed font textures. A compatible GPU driver is required.
-Fractal generation is not implemented yet.
+
+The initial image is 1024 x 768, with 1000 iterations per pixel and f64 arithmetic.
+Parameters are currently set by `RenderSpec::mandelbrot()` in `src/fractal.rs`;
+configuration widgets, pan/zoom, formula compilation, and GPU calculation are
+not implemented yet. Requested dimensions must be between 1 and 4096 on each
+axis and fit the active GPU's texture limits.
+
+## Rendering design
+
+- A persistent worker pool uses one fewer logical CPU than available (at least
+  one worker). A coordinator prepares image storage off the GUI thread.
+- Workers calculate private 64 x 64 RGBA tiles. A bounded, cancellation-aware
+  results queue transfers ownership to the GUI; workers never modify its live
+  image or access ImGui/GPU objects.
+- The GUI integrates and uploads only changed rectangles, with a 1 MiB pixel
+  budget and approximately 2 ms update budget per frame. Individual driver calls
+  and allocations can exceed the time budget; this is not a real-time guarantee.
+- Render-generation IDs reject obsolete tiles. Restart clears the display and
+  cancellation interrupts both computation and blocked publication.
+- Background wakeups keep progress moving without continuously redrawing an idle
+  image. Errors are logged and shown instead of leaving progress silently stalled.
+- The CPU image survives GPU device recovery and is uploaded incrementally to a
+  newly registered texture.
+
+A maximum-size RGBA image needs 64 MiB of CPU storage plus GPU storage. In-flight
+tiles and result queues are bounded by worker count. Buffer allocation failure
+may terminate the process; recovering from out-of-memory conditions is not a goal.
+Future image-reading
+algorithms should use immutable input snapshots or completed-pass buffers,
+separate from the image being written; arbitrary reads of an unfinished image
+would make results dependent on thread scheduling.
+
+## Development
+
+Run `cargo test` for fractal correctness, tile assembly, restart/cancellation,
+bounded updates, and shutdown tests. Run `cargo clippy --all-targets -- -D warnings`
+and `cargo fmt --check` before submitting changes.
 
 # Desired features
 - can use GPU

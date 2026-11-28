@@ -490,7 +490,7 @@ impl Application for FractalApp {
                         "Rendering"
                     };
                     ui.text(format!(
-                        "{status}: {accepted}/{total} tiles | {} x {} | {} JIT workers | R: restart",
+                        "{status}: {accepted}/{total} tiles | {} x {} | {} SIMD JIT workers | R: restart",
                         self.spec.width(),
                         self.spec.height(),
                         self.workers

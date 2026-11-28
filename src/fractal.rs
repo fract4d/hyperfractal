@@ -3,7 +3,7 @@ use std::{
     sync::atomic::{AtomicU32, Ordering},
 };
 
-use crate::escape::Orbit;
+use crate::escape::{Counts, Points};
 
 pub const MAX_DIMENSION: u32 = 4096;
 pub const TILE_SIDE: u32 = 64;
@@ -188,7 +188,7 @@ impl RenderSpec {
         &self,
         rect: TileRect,
         cancelled: &AtomicU32,
-        escape: impl Fn(f64, f64, u32, &AtomicU32) -> Orbit,
+        escape4: impl Fn(&Points, u32, &AtomicU32) -> Counts,
     ) -> Option<Vec<u8>> {
         assert!(
             rect.right() <= self.width && rect.bottom() <= self.height,
@@ -199,12 +199,20 @@ impl RenderSpec {
             if cancelled.load(Ordering::Relaxed) != 0 {
                 return None;
             }
-            for x in rect.x..rect.right() {
-                let [real, imaginary] = self.coordinate(f64::from(x) + 0.5, f64::from(y) + 0.5);
-                let color = match escape(real, imaginary, self.iterations, cancelled) {
-                    Orbit::Cancelled => return None,
-                    Orbit::Interior => [0, 0, 0, 255],
-                    Orbit::Escaped(iterations) => {
+            for x in (rect.x..rect.right()).step_by(4) {
+                let length = (rect.right() - x).min(4) as usize;
+                // Pad a short batch with its last valid pixel; ignore the extra counts.
+                let points = std::array::from_fn(|lane| {
+                    self.coordinate(
+                        f64::from(x) + lane.min(length - 1) as f64 + 0.5,
+                        f64::from(y) + 0.5,
+                    )
+                });
+                let counts = escape4(&points, self.iterations, cancelled)?;
+                for iterations in counts.into_iter().take(length) {
+                    let color = if iterations == 0 {
+                        [0, 0, 0, 255]
+                    } else {
                         let shade = iterations as u8;
                         [
                             shade.wrapping_mul(9),
@@ -212,9 +220,9 @@ impl RenderSpec {
                             80u8.wrapping_add(shade.wrapping_mul(13)),
                             255,
                         ]
-                    }
-                };
-                pixels.extend_from_slice(&color);
+                    };
+                    pixels.extend_from_slice(&color);
+                }
             }
         }
         Some(pixels)
@@ -224,7 +232,34 @@ impl RenderSpec {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::escape::escape;
+    use crate::escape::escape4;
+
+    #[test]
+    fn compute_tile_batches_rows_and_pads_only_unused_lanes() {
+        let spec = RenderSpec::new(7, 3, [0.0, 0.0], 7.0, 10).unwrap();
+        let calls = std::cell::RefCell::new(Vec::new());
+        let pixels = spec
+            .compute_tile(
+                TileRect::new(1, 1, 5, 2),
+                &AtomicU32::new(0),
+                |points, _, _| {
+                    calls.borrow_mut().push(*points);
+                    Some([1, 2, 3, 4])
+                },
+            )
+            .unwrap();
+        assert_eq!(pixels.len(), 5 * 2 * 4);
+        let calls = calls.into_inner();
+        assert_eq!(calls.len(), 4);
+        for (row, batches) in calls.as_chunks::<2>().0.iter().enumerate() {
+            let y = 1.5 + row as f64;
+            assert_eq!(
+                batches[0],
+                std::array::from_fn(|lane| { spec.coordinate(1.5 + lane as f64, y) })
+            );
+            assert_eq!(batches[1], [spec.coordinate(5.5, y); 4]);
+        }
+    }
 
     #[test]
     fn pixel_centers_preserve_aspect_and_imaginary_axis_orientation() {
@@ -312,7 +347,7 @@ mod tests {
             assert!(std::panic::catch_unwind(|| spec.compute_tile(
                 rect,
                 &AtomicU32::new(0),
-                escape
+                escape4
             ))
             .is_err());
         }

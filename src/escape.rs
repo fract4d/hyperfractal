@@ -1,5 +1,8 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 
+pub(crate) type Points = [[f64; 2]; 4];
+pub(crate) type Counts = Option<[u32; 4]>;
+
 /// Distinguishes escaping, non-escaping, and cancelled Mandelbrot calculations.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Orbit {
@@ -22,6 +25,19 @@ pub(crate) fn escape(real: f64, imaginary: f64, limit: u32, cancelled: &AtomicU3
         }
     }
     Orbit::Interior
+}
+
+#[allow(dead_code)] // Retained as the batch reference for examples and tests.
+pub(crate) fn escape4(points: &Points, limit: u32, cancelled: &AtomicU32) -> Counts {
+    let mut counts = [0; 4];
+    for (point, count) in points.iter().zip(&mut counts) {
+        match escape(point[0], point[1], limit, cancelled) {
+            Orbit::Interior => {}
+            Orbit::Escaped(iteration) => *count = iteration,
+            Orbit::Cancelled => return None,
+        }
+    }
+    Some(counts)
 }
 
 #[cfg(test)]

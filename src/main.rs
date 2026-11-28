@@ -1,7 +1,10 @@
 mod app;
 mod escape;
 mod fractal;
+// The scalar IR generator is reused; the single-pixel wrapper remains for examples/tests.
+#[cfg_attr(not(test), allow(dead_code))]
 mod jit;
+mod jit4;
 mod render;
 
 use dear_app::{run, AppConfig, RedrawMode, RunError};

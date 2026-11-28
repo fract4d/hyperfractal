@@ -32,13 +32,17 @@ axis and fit the active GPU's texture limits.
 
 - A persistent worker pool uses one fewer logical CPU than available (at least
   one worker). A coordinator prepares image storage off the GUI thread.
-- Each worker compiles a Cranelift Mandelbrot kernel once at startup and reuses it
+- Each worker compiles its Cranelift JIT module once at startup and reuses it
   across render requests. Compilation and executable-memory ownership stay on that
   worker thread; shutdown joins workers after their final calls. Compilation errors
   use the existing logged, on-screen render-failure path, without a Rust fallback.
 - Workers calculate private 64 x 64 RGBA tiles. A bounded, cancellation-aware
   results queue transfers ownership to the GUI; workers never modify its live
   image or access ImGui/GPU objects.
+- Tile calculation uses the SIMD `escape4` kernel: four neighboring horizontal
+  pixels in two `F64X2` vectors, with per-lane first-escape counts. Short batches
+  at row/tile edges duplicate the last valid point and discard the padding results.
+  The viewer retains Cranelift's `none` optimization level.
 - Tile geometry is validated at construction with assertions for internal
   inconsistencies. Render-parameter validation still returns recoverable errors;
   buffer-size overflow after dimension validation is an internal invariant failure.
@@ -82,9 +86,10 @@ iteration, and -1 means cancelled. The pointer addresses an `AtomicU32` flag.
 Both kernels poll cancellation every 64 iterations; Rust uses relaxed atomic loads
 and Cranelift uses its sequentially consistent `atomic_load` instruction.
 The owning JIT module and borrowed atomic flag stay alive throughout each call.
-The safe Rust wrapper returns `Orbit` variants for image coloring and cancellation.
-The GUI and examples use the same JIT implementation; the original Rust kernel
-remains a reference for tests and benchmarking. User formulas are not implemented.
+The scalar example's safe wrapper returns `Orbit` variants. The GUI uses the
+four-point SIMD wrapper described below; the benchmark and viewer share the same
+batch JIT implementation. The original Rust kernels remain references for tests
+and benchmarking. User formulas are not implemented.
 Generated code runs with the process's privileges, not in a sandbox.
 
 ### Benchmark
@@ -103,7 +108,7 @@ settings, printed alongside the IR. Use release mode for meaningful comparisons.
 Run `cargo run --release --example escape4_benchmark` to compare `escape4` in
 plain Rust, four sequential scalar Cranelift calls inside one native batch call,
 and two `F64X2` vectors processing all four pixels in lockstep. The scalar batch
-reuses the viewer's scalar IR generator. The viewer itself is unchanged.
+reuses the scalar IR generator; the viewer uses the SIMD batch implementation.
 
 Each implementation takes four `[real, imaginary]` points, an iteration limit,
 and the same atomic cancellation flag, and returns `Option<[u32; 4]>`. Counts are
@@ -112,6 +117,9 @@ batch (`None`); a zero limit still returns four zero counts. SIMD lane masks ret
 each pixel's first escape iteration while other lanes continue. Cancellation is
 polled every 64 iterations; concurrently cancelled runs can stop at different
 points because scalar and SIMD execution orders differ.
+The batch C ABI takes input, flag, and output pointers plus the iteration limit;
+its `u32` return is a status (zero for success, one for cancellation), while the
+four counts are written to the output buffer.
 
 The benchmark checks every batch against Rust before timing, rotates three
 implementations over nine samples, and reports medians and ranges at Cranelift

@@ -11,7 +11,7 @@ use crossbeam_channel::{bounded, select, Receiver, Sender, TryRecvError};
 
 use crate::{
     fractal::{RenderSpec, TileRect},
-    jit::JitEscape,
+    jit4::JitEscape4,
 };
 
 pub type RenderId = u64;
@@ -439,7 +439,7 @@ fn coordinate(shared: &Shared, wake: &Wake) -> io::Result<()> {
 }
 
 fn compute(shared: &Shared, wake: &Wake) -> io::Result<()> {
-    let kernel = JitEscape::new(false).map_err(io::Error::other)?;
+    let kernel = JitEscape4::new("none").map_err(io::Error::other)?;
     let mut last_id = 0;
     loop {
         let job = {
@@ -464,8 +464,8 @@ fn compute(shared: &Shared, wake: &Wake) -> io::Result<()> {
             };
             let Some(pixels) =
                 job.spec
-                    .compute_tile(rect, &job.cancel_flag, |real, imaginary, limit, flag| {
-                        kernel.call(real, imaginary, limit, flag)
+                    .compute_tile(rect, &job.cancel_flag, |points, limit, flag| {
+                        kernel.call(true, points, limit, flag)
                     })
             else {
                 break;
@@ -488,7 +488,7 @@ fn compute(shared: &Shared, wake: &Wake) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::escape::escape;
+    use crate::escape::escape4;
     use std::time::{Duration, Instant};
 
     fn ready(engine: &RenderEngine, session: &RenderSession) -> CpuImage {
@@ -508,27 +508,37 @@ mod tests {
 
     #[test]
     fn odd_sized_tiled_output_matches_sequential_reference() {
-        let spec = RenderSpec::new(137, 79, [-0.5, 0.0], 3.5, 100).unwrap();
         let mut engine = RenderEngine::new(3, || {}).unwrap();
-        let session = engine.request(spec.clone()).unwrap();
-        let mut image = ready(&engine, &session);
-        while image.accepted() < spec.tile_count() {
-            let RenderMessage::Tile(tile) = session
-                .receiver
-                .recv_timeout(Duration::from_secs(5))
-                .unwrap()
-            else {
-                panic!("duplicate image preparation");
-            };
-            assert!(image.accept(&tile).unwrap());
-        }
-        let cancel_flag = AtomicU32::new(0);
-        for y in 0..spec.height() {
-            for x in 0..spec.width() {
-                let rect = TileRect::new(x, y, 1, 1);
-                let expected = spec.compute_tile(rect, &cancel_flag, escape).unwrap();
-                let start = ((y * spec.width() + x) * 4) as usize;
-                assert_eq!(&image.pixels[start..start + 4], expected);
+        for (width, height) in [
+            (137, 79),
+            (138, 3),
+            (139, 5),
+            (1, 3),
+            (2, 2),
+            (3, 1),
+            (4, 1),
+        ] {
+            let spec = RenderSpec::new(width, height, [-0.5, 0.0], 3.5, 100).unwrap();
+            let session = engine.request(spec.clone()).unwrap();
+            let mut image = ready(&engine, &session);
+            while image.accepted() < spec.tile_count() {
+                let RenderMessage::Tile(tile) = session
+                    .receiver
+                    .recv_timeout(Duration::from_secs(5))
+                    .unwrap()
+                else {
+                    panic!("duplicate image preparation");
+                };
+                assert!(image.accept(&tile).unwrap());
+            }
+            let cancel_flag = AtomicU32::new(0);
+            for y in 0..spec.height() {
+                for x in 0..spec.width() {
+                    let rect = TileRect::new(x, y, 1, 1);
+                    let expected = spec.compute_tile(rect, &cancel_flag, escape4).unwrap();
+                    let start = ((y * spec.width() + x) * 4) as usize;
+                    assert_eq!(&image.pixels[start..start + 4], expected);
+                }
             }
         }
         engine.shutdown().unwrap();

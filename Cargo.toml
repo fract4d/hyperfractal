@@ -6,3 +6,8 @@ edition = "2021"
 [dependencies]
 crossbeam-channel = "0.5"
 dear-app = "0.23.0"
+
+[dev-dependencies]
+cranelift = "0.138"
+cranelift-jit = "0.138"
+cranelift-module = "0.138"

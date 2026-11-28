@@ -62,6 +62,21 @@ Run `cargo test` for fractal correctness, tile assembly, restart/cancellation,
 bounded updates, and shutdown tests. Run `cargo clippy --all-targets -- -D warnings`
 and `cargo fmt --check` before submitting changes.
 
+## Cranelift JIT experiment
+
+Run `cargo run --example jit_escape` to build the Mandelbrot escape loop from
+inline Cranelift IR, compile it to native machine code in memory, and call it.
+The example prints the generated IR and checks results for known points.
+Run `cargo test --example jit_escape` for iteration-boundary cases and comparison
+against a Rust reference over a grid of points.
+
+The native signature is `extern "C" fn(f64, f64, u32) -> u32`: zero means no escape
+within the iteration limit; otherwise the result is the escaping iteration.
+The owning JIT module keeps executable memory alive until all calls finish.
+Cranelift is a development-only dependency; this standalone experiment does not
+change GUI rendering and does not yet implement cancellation or user formulas.
+Generated code runs with the process's privileges, not in a sandbox.
+
 # Desired features
 - can use GPU
 - support Windows, Linux

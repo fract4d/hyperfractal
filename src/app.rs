@@ -4,7 +4,7 @@ use std::{
 };
 
 use dear_app::{
-    imgui::{Condition, Key, WindowFlags},
+    imgui::{Condition, Key, MouseButton, Ui, WindowFlags},
     wgpu, AppWakeHandle, Application, ApplicationStage, ExternalTextureHandle, FrameContext,
     GpuApi, GpuContext, InitializedContext, RunError, ShutdownContext,
 };
@@ -49,9 +49,74 @@ struct ImageTexture {
     handle: ExternalTextureHandle,
 }
 
+/// Tracks a left-button gesture until it becomes a click or an aspect-locked selection.
+#[derive(Default)]
+struct ImageInteraction {
+    anchor: Option<[f64; 2]>,
+    dragging: bool,
+}
+
+// Handles image gestures and draws the active selection without changing the current view.
+impl ImageInteraction {
+    fn update(&mut self, ui: &Ui) -> Option<([f64; 2], f64)> {
+        if !ui.is_mouse_pos_valid() || ui.is_key_pressed_with_repeat(Key::Escape, false) {
+            *self = Self::default();
+            return None;
+        }
+        let mouse = ui.mouse_pos();
+        let min = ui.item_rect_min();
+        let max = ui.item_rect_max();
+        let position = [
+            (f64::from(mouse[0]) - f64::from(min[0])) / f64::from(max[0] - min[0]),
+            (f64::from(mouse[1]) - f64::from(min[1])) / f64::from(max[1] - min[1]),
+        ];
+        if ui.is_item_clicked_with_button(MouseButton::Right) {
+            *self = Self::default();
+            return Some((position, 2.0));
+        }
+        if ui.is_item_clicked_with_button(MouseButton::Left) {
+            self.anchor = Some(position);
+            self.dragging = false;
+        }
+        let anchor = self.anchor?;
+        self.dragging |= ui.mouse_drag_delta(MouseButton::Left) != [0.0, 0.0];
+        let (low, high) = selection_bounds(anchor, position);
+        let scale = high[0] - low[0];
+        if !ui.is_mouse_down(MouseButton::Left) {
+            let dragging = self.dragging;
+            *self = Self::default();
+            if !ui.is_mouse_released(MouseButton::Left) {
+                return None;
+            }
+            if dragging {
+                return (scale > 0.0)
+                    .then_some(([(low[0] + high[0]) / 2.0, (low[1] + high[1]) / 2.0], scale));
+            }
+            return ui.is_item_hovered().then_some((anchor, 0.5));
+        }
+        if self.dragging && scale > 0.0 {
+            let screen = |point: [f64; 2]| {
+                [
+                    min[0] + point[0] as f32 * (max[0] - min[0]),
+                    min[1] + point[1] as f32 * (max[1] - min[1]),
+                ]
+            };
+            ui.get_window_draw_list()
+                .add_rect(screen(low), screen(high), [1.0, 1.0, 0.0, 1.0])
+                .thickness(2.0)
+                .build();
+        }
+        None
+    }
+}
+
 /// Persistent GUI state coordinating background computation and incremental image display.
 pub struct FractalApp {
     spec: RenderSpec,
+    // Defer navigation so the current frame can still draw its registered texture.
+    pending_spec: Option<RenderSpec>,
+    navigation_error: Option<io::Error>,
+    interaction: ImageInteraction,
     workers: usize,
     engine: Option<RenderEngine>,
     session: Option<RenderSession>,
@@ -72,6 +137,9 @@ impl FractalApp {
     pub fn new(spec: RenderSpec) -> Self {
         Self {
             spec,
+            pending_spec: None,
+            navigation_error: None,
+            interaction: ImageInteraction::default(),
             workers: 0,
             engine: None,
             session: None,
@@ -153,6 +221,7 @@ impl FractalApp {
         stage: ApplicationStage,
     ) -> Result<(), RunError> {
         self.validate_gpu(gpu, stage)?;
+        self.interaction = ImageInteraction::default();
         self.release_texture(gpu, stage)?;
         self.session = None;
         self.image = None;
@@ -186,8 +255,8 @@ impl FractalApp {
                 texture: &texture.texture,
                 mip_level: 0,
                 origin: wgpu::Origin3d {
-                    x: rect.x,
-                    y: rect.y,
+                    x: rect.x(),
+                    y: rect.y(),
                     z: 0,
                 },
                 aspect: wgpu::TextureAspect::All,
@@ -196,11 +265,11 @@ impl FractalApp {
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
                 bytes_per_row: Some(stride),
-                rows_per_image: Some(rect.height),
+                rows_per_image: Some(rect.height()),
             },
             wgpu::Extent3d {
-                width: rect.width,
-                height: rect.height,
+                width: rect.width(),
+                height: rect.height(),
                 depth_or_array_layers: 1,
             },
         );
@@ -225,7 +294,7 @@ impl FractalApp {
                     })?;
                     let (pixels, stride) = image.tile_pixels(rect);
                     Self::upload(gpu, texture, rect, pixels, stride);
-                    budget.charge((rect.width * rect.height * 4) as usize);
+                    budget.charge((rect.width() * rect.height() * 4) as usize);
                     self.restoring = Some(index + 1);
                     continue;
                 }
@@ -285,7 +354,7 @@ impl FractalApp {
                                 io::Error::other("Image texture is missing"),
                             )
                         })?;
-                        Self::upload(gpu, texture, tile.rect, &tile.pixels, tile.rect.width * 4);
+                        Self::upload(gpu, texture, tile.rect, &tile.pixels, tile.rect.width() * 4);
                         budget.charge(tile.pixels.len());
                         if image.accepted() == image.spec.tile_count()
                             && self.completed_after.is_none()
@@ -320,6 +389,7 @@ impl FractalApp {
 
     fn fail_render(&mut self, error: RunError) -> Result<(), RunError> {
         eprintln!("{error}");
+        self.interaction = ImageInteraction::default();
         self.error = Some(error);
         self.session = None;
         if let Some(engine) = &mut self.engine {
@@ -368,7 +438,12 @@ impl Application for FractalApp {
             }
         }
         if self.error.is_none() {
-            if ui.is_key_pressed_with_repeat(Key::R, false) {
+            let next_spec = self.pending_spec.take();
+            if next_spec.is_some() || ui.is_key_pressed_with_repeat(Key::R, false) {
+                if let Some(spec) = next_spec {
+                    self.spec = spec;
+                }
+                self.navigation_error = None;
                 if let Err(error) = self.request_render(context.gpu(), ApplicationStage::Frame) {
                     self.fail_render(error)?;
                 }
@@ -386,6 +461,7 @@ impl Application for FractalApp {
             .transpose()
             .map_err(|error| RunError::application(ApplicationStage::Frame, error))?;
         let display = ui.io().display_size();
+        let mut navigation = None;
         ui.window("Mandelbrot")
             .position([0.0, 0.0], Condition::Always)
             .size(display, Condition::Always)
@@ -425,6 +501,12 @@ impl Application for FractalApp {
                         self.update_ms,
                         self.max_update_ms
                     ));
+                    ui.text(
+                        "Left: click to zoom in 2x, drag to select | Right: zoom out 2x | Esc: cancel",
+                    );
+                    if let Some(error) = &self.navigation_error {
+                        ui.text_colored([1.0, 0.3, 0.3, 1.0], format!("Cannot zoom: {error}"));
+                    }
                 }
                 let available = ui.content_region_avail();
                 if available[0] > 0.0 && available[1] > 0.0 {
@@ -434,8 +516,29 @@ impl Application for FractalApp {
                     } else {
                         ui.dummy(size);
                     }
+                    if self.error.is_none() {
+                        navigation = self.interaction.update(ui);
+                    }
+                } else {
+                    self.interaction = ImageInteraction::default();
                 }
             });
+        if let Some((position, scale)) = navigation {
+            match self.spec.zoom_at(position, scale) {
+                Ok(spec) => {
+                    self.pending_spec = Some(spec);
+                    self.navigation_error = None;
+                }
+                Err(error) => {
+                    eprintln!("Cannot zoom: {error}");
+                    self.navigation_error = Some(error);
+                }
+            }
+            context
+                .wake_handle()
+                .request_redraw()
+                .map_err(|error| RunError::application(ApplicationStage::Frame, error))?;
+        }
         Ok(())
     }
 
@@ -466,6 +569,35 @@ impl Application for FractalApp {
     }
 }
 
+fn selection_bounds(anchor: [f64; 2], position: [f64; 2]) -> ([f64; 2], [f64; 2]) {
+    let direction = [
+        if position[0] >= anchor[0] { 1.0 } else { -1.0 },
+        if position[1] >= anchor[1] { 1.0 } else { -1.0 },
+    ];
+    // A square in normalized coordinates has the image's aspect ratio on screen.
+    let scale = (position[0] - anchor[0])
+        .abs()
+        .max((position[1] - anchor[1]).abs())
+        .min(if direction[0] > 0.0 {
+            1.0 - anchor[0]
+        } else {
+            anchor[0]
+        })
+        .min(if direction[1] > 0.0 {
+            1.0 - anchor[1]
+        } else {
+            anchor[1]
+        });
+    let opposite = [
+        anchor[0] + direction[0] * scale,
+        anchor[1] + direction[1] * scale,
+    ];
+    (
+        [anchor[0].min(opposite[0]), anchor[1].min(opposite[1])],
+        [anchor[0].max(opposite[0]), anchor[1].max(opposite[1])],
+    )
+}
+
 fn fit_image(image: [u32; 2], available: [f32; 2]) -> [f32; 2] {
     let scale = (available[0] / image[0] as f32).min(available[1] / image[1] as f32);
     [image[0] as f32 * scale, image[1] as f32 * scale]
@@ -474,6 +606,186 @@ fn fit_image(image: [u32; 2], available: [f32; 2]) -> [f32; 2] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn image_clicks_use_displayed_bounds_and_ignore_holds_and_outside_clicks() {
+        let mut context = dear_app::imgui::Context::create();
+        context
+            .set_ini_filename::<std::path::PathBuf>(None)
+            .unwrap();
+        context.io_mut().set_display_size([640.0, 480.0]);
+        context.io_mut().set_delta_time(1.0 / 60.0);
+        context.io_mut().set_config_input_trickle_event_queue(false);
+        context
+            .font_atlas()
+            .try_claim_legacy_renderer()
+            .unwrap()
+            .build();
+        for size in [[400.0, 200.0], [200.0, 100.0]] {
+            let mut interaction = ImageInteraction::default();
+            let mut draw = |ui: &Ui| {
+                let mut click = None;
+                ui.window("Click test")
+                    .position([10.0, 20.0], Condition::Always)
+                    .size([600.0, 440.0], Condition::Always)
+                    .flags(
+                        WindowFlags::NO_TITLE_BAR | WindowFlags::NO_MOVE | WindowFlags::NO_RESIZE,
+                    )
+                    .build(|| {
+                        ui.set_cursor_screen_pos([40.0, 80.0]);
+                        ui.image(dear_app::imgui::TextureId::new(1), size);
+                        click = interaction.update(ui);
+                    });
+                click
+            };
+            assert_eq!(draw(context.frame()), None);
+            let _ = context.render_legacy();
+            for (position, button, expected) in [
+                ([0.75, 0.25], MouseButton::Left, Some(([0.75, 0.25], 0.5))),
+                ([0.75, 0.25], MouseButton::Right, Some(([0.75, 0.25], 2.0))),
+                ([0.75, 0.25], MouseButton::Middle, None),
+                ([1.1, 0.25], MouseButton::Left, None),
+                ([0.75, -0.1], MouseButton::Right, None),
+            ] {
+                context.io_mut().add_mouse_pos_event([
+                    40.0 + position[0] * size[0],
+                    80.0 + position[1] * size[1],
+                ]);
+                context.io_mut().add_mouse_button_event(button, true);
+                assert_eq!(
+                    draw(context.frame()),
+                    if button == MouseButton::Right {
+                        expected
+                    } else {
+                        None
+                    }
+                );
+                let _ = context.render_legacy();
+                assert_eq!(draw(context.frame()), None);
+                let _ = context.render_legacy();
+                context.io_mut().add_mouse_button_event(button, false);
+                assert_eq!(
+                    draw(context.frame()),
+                    if button == MouseButton::Left {
+                        expected
+                    } else {
+                        None
+                    }
+                );
+                let _ = context.render_legacy();
+            }
+
+            for end in [
+                [0.75, 0.6],
+                [0.25, 0.6],
+                [0.6, 0.25],
+                [0.25, 0.4],
+                [1.5, 1.0],
+            ] {
+                context
+                    .io_mut()
+                    .add_mouse_pos_event([40.0 + size[0] / 2.0, 80.0 + size[1] / 2.0]);
+                context
+                    .io_mut()
+                    .add_mouse_button_event(MouseButton::Left, true);
+                assert_eq!(draw(context.frame()), None);
+                let baseline_vertices = context.render_legacy().total_vtx_count();
+                context
+                    .io_mut()
+                    .add_mouse_pos_event([40.0 + end[0] * size[0], 80.0 + end[1] * size[1]]);
+                assert_eq!(draw(context.frame()), None);
+                assert!(context.render_legacy().total_vtx_count() > baseline_vertices);
+                context
+                    .io_mut()
+                    .add_mouse_button_event(MouseButton::Left, false);
+                let (low, high) = selection_bounds([0.5, 0.5], end.map(f64::from));
+                let expected = (
+                    [(low[0] + high[0]) / 2.0, (low[1] + high[1]) / 2.0],
+                    high[0] - low[0],
+                );
+                let actual = draw(context.frame()).unwrap();
+                for (actual, expected) in actual.0.into_iter().zip(expected.0) {
+                    assert!((actual - expected).abs() < 1e-6);
+                }
+                assert!((actual.1 - expected.1).abs() < 1e-6);
+                let _ = context.render_legacy();
+                assert_eq!(draw(context.frame()), None);
+                let _ = context.render_legacy();
+            }
+
+            for (anchor, end) in [([0.5, 0.5], [0.5, 0.5]), ([0.0, 0.5], [-0.1, 0.9])] {
+                context
+                    .io_mut()
+                    .add_mouse_pos_event([40.0 + anchor[0] * size[0], 80.0 + anchor[1] * size[1]]);
+                context
+                    .io_mut()
+                    .add_mouse_button_event(MouseButton::Left, true);
+                assert_eq!(draw(context.frame()), None);
+                let _ = context.render_legacy();
+                context
+                    .io_mut()
+                    .add_mouse_pos_event([40.0 + size[0] * 0.75, 80.0 + size[1] * 0.75]);
+                assert_eq!(draw(context.frame()), None);
+                let _ = context.render_legacy();
+                context
+                    .io_mut()
+                    .add_mouse_pos_event([40.0 + end[0] * size[0], 80.0 + end[1] * size[1]]);
+                context
+                    .io_mut()
+                    .add_mouse_button_event(MouseButton::Left, false);
+                assert_eq!(draw(context.frame()), None);
+                let _ = context.render_legacy();
+            }
+
+            for lose_focus in [false, true] {
+                context
+                    .io_mut()
+                    .add_mouse_pos_event([40.0 + size[0] / 2.0, 80.0 + size[1] / 2.0]);
+                context
+                    .io_mut()
+                    .add_mouse_button_event(MouseButton::Left, true);
+                assert_eq!(draw(context.frame()), None);
+                let _ = context.render_legacy();
+                context
+                    .io_mut()
+                    .add_mouse_pos_event([40.0 + size[0] * 0.75, 80.0 + size[1] * 0.75]);
+                assert_eq!(draw(context.frame()), None);
+                let _ = context.render_legacy();
+                if lose_focus {
+                    context.io_mut().add_focus_event(false);
+                } else {
+                    context.io_mut().add_key_event(Key::Escape, true);
+                }
+                assert_eq!(draw(context.frame()), None);
+                let _ = context.render_legacy();
+                context.io_mut().add_key_event(Key::Escape, false);
+                context
+                    .io_mut()
+                    .add_mouse_button_event(MouseButton::Left, false);
+                assert_eq!(draw(context.frame()), None);
+                let _ = context.render_legacy();
+                context.io_mut().add_focus_event(true);
+                assert_eq!(draw(context.frame()), None);
+                let _ = context.render_legacy();
+            }
+        }
+    }
+
+    #[test]
+    fn selection_keeps_anchor_and_aspect_ratio_in_all_directions_and_at_edges() {
+        for (anchor, position, low, high) in [
+            ([0.5, 0.5], [0.75, 0.6], [0.5, 0.5], [0.75, 0.75]),
+            ([0.5, 0.5], [0.25, 0.6], [0.25, 0.5], [0.5, 0.75]),
+            ([0.5, 0.5], [0.6, 0.25], [0.5, 0.25], [0.75, 0.5]),
+            ([0.5, 0.5], [0.25, 0.4], [0.25, 0.25], [0.5, 0.5]),
+            ([0.75, 0.75], [1.5, 1.0], [0.75, 0.75], [1.0, 1.0]),
+            ([0.25, 0.75], [-1.0, 2.0], [0.0, 0.75], [0.25, 1.0]),
+            ([0.0, 0.5], [-0.1, 0.9], [0.0, 0.5], [0.0, 0.5]),
+        ] {
+            assert_eq!(selection_bounds(anchor, position), (low, high));
+            assert_eq!(high[0] - low[0], high[1] - low[1]);
+        }
+    }
 
     #[test]
     fn image_fits_without_changing_aspect_ratio() {

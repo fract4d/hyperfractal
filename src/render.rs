@@ -50,7 +50,7 @@ impl CpuImage {
             return Ok(false);
         }
         if self.spec.tile(tile.index) != Some(tile.rect)
-            || tile.pixels.len() != (tile.rect.width * tile.rect.height * 4) as usize
+            || tile.pixels.len() != (tile.rect.width() * tile.rect.height() * 4) as usize
         {
             return Err(io::Error::other("Malformed completed tile"));
         }
@@ -58,9 +58,9 @@ impl CpuImage {
             return Err(io::Error::other("A tile was completed twice"));
         }
         let stride = self.spec.width() as usize * 4;
-        let row_bytes = tile.rect.width as usize * 4;
-        for row in 0..tile.rect.height as usize {
-            let destination = (tile.rect.y as usize + row) * stride + tile.rect.x as usize * 4;
+        let row_bytes = tile.rect.width() as usize * 4;
+        for row in 0..tile.rect.height() as usize {
+            let destination = (tile.rect.y() as usize + row) * stride + tile.rect.x() as usize * 4;
             let source = row * row_bytes;
             self.pixels[destination..destination + row_bytes]
                 .copy_from_slice(&tile.pixels[source..source + row_bytes]);
@@ -76,8 +76,8 @@ impl CpuImage {
 
     pub fn tile_pixels(&self, rect: TileRect) -> (&[u8], u32) {
         let stride = self.spec.width() * 4;
-        let start = (rect.y * stride + rect.x * 4) as usize;
-        let length = ((rect.height - 1) * stride + rect.width * 4) as usize;
+        let start = (rect.y() * stride + rect.x() * 4) as usize;
+        let length = ((rect.height() - 1) * stride + rect.width() * 4) as usize;
         (&self.pixels[start..start + length], stride)
     }
 }
@@ -439,7 +439,7 @@ fn compute(shared: &Shared, wake: &Wake) -> io::Result<()> {
             let Some(rect) = job.spec.tile(index) else {
                 break;
             };
-            let Some(pixels) = job.spec.compute_tile(rect, || job.is_cancelled())? else {
+            let Some(pixels) = job.spec.compute_tile(rect, || job.is_cancelled()) else {
                 break;
             };
             if !job.publish(
@@ -495,13 +495,8 @@ mod tests {
         }
         for y in 0..spec.height() {
             for x in 0..spec.width() {
-                let rect = TileRect {
-                    x,
-                    y,
-                    width: 1,
-                    height: 1,
-                };
-                let expected = spec.compute_tile(rect, || false).unwrap().unwrap();
+                let rect = TileRect::new(x, y, 1, 1);
+                let expected = spec.compute_tile(rect, || false).unwrap();
                 let start = ((y * spec.width() + x) * 4) as usize;
                 assert_eq!(&image.pixels[start..start + 4], expected);
             }
@@ -572,12 +567,7 @@ mod tests {
         let mut tile = CompletedTile {
             id: 1,
             index: 0,
-            rect: TileRect {
-                x: 0,
-                y: 0,
-                width: 2,
-                height: 2,
-            },
+            rect: TileRect::new(0, 0, 2, 2),
             pixels: vec![1; 15],
         };
         assert!(image.accept(&tile).is_err());

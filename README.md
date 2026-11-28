@@ -8,6 +8,15 @@ Run `cargo run --release` to open the Mandelbrot image in a desktop window.
 Completed tiles appear while background workers calculate the remaining image.
 Press **R** to cancel the current calculation and restart it. The window remains
 interactive during rendering; resizing scales the image without recalculating it.
+Click within the image with the left mouse button to recenter on that point and
+zoom in 2x on release, or with the right button to recenter and zoom out 2x.
+Left-click and drag to draw a selection rectangle anchored at the initial click.
+It grows along the dominant drag axis, keeps the image's aspect ratio, and stays
+within the image. Release to zoom so that selection fills the image. Dragging works
+in all directions; press **Esc** to cancel. Zero-area selections do nothing.
+Each navigation cancels the previous calculation and clears the image for the new
+view. Clicks outside the image are ignored; numeric-limit errors leave the current
+view active.
 
 The application uses
 `dear-app` to manage winit window/input handling and WGPU 30 rendering,
@@ -15,7 +24,7 @@ including managed font textures. A compatible GPU driver is required.
 
 The initial image is 1024 x 768, with 1000 iterations per pixel and f64 arithmetic.
 Parameters are currently set by `RenderSpec::mandelbrot()` in `src/fractal.rs`;
-configuration widgets, pan/zoom, formula compilation, and GPU calculation are
+configuration widgets, drag-to-pan, formula compilation, and GPU calculation are
 not implemented yet. Requested dimensions must be between 1 and 4096 on each
 axis and fit the active GPU's texture limits.
 
@@ -26,6 +35,9 @@ axis and fit the active GPU's texture limits.
 - Workers calculate private 64 x 64 RGBA tiles. A bounded, cancellation-aware
   results queue transfers ownership to the GUI; workers never modify its live
   image or access ImGui/GPU objects.
+- Tile geometry is validated at construction with assertions for internal
+  inconsistencies. Render-parameter validation still returns recoverable errors;
+  buffer-size overflow after dimension validation is an internal invariant failure.
 - The GUI integrates and uploads only changed rectangles, with a 1 MiB pixel
   budget and approximately 2 ms update budget per frame. Individual driver calls
   and allocations can exceed the time budget; this is not a real-time guarantee.

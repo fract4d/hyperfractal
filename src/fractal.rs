@@ -14,13 +14,65 @@ pub struct RenderSpec {
     iterations: u32,
 }
 
-/// Pixel bounds of a rectangular image tile.
+/// Immutable pixel bounds of a nonempty tile with non-overflowing edges.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TileRect {
-    pub x: u32,
-    pub y: u32,
-    pub width: u32,
-    pub height: u32,
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+}
+
+// Validates tile geometry at construction and exposes read-only coordinates and edges.
+impl TileRect {
+    pub fn new(x: u32, y: u32, width: u32, height: u32) -> Self {
+        assert!(
+            width > 0 && width <= TILE_SIDE,
+            "Tile width must be between 1 and {TILE_SIDE}"
+        );
+        assert!(
+            height > 0 && height <= TILE_SIDE,
+            "Tile height must be between 1 and {TILE_SIDE}"
+        );
+        assert!(
+            x.checked_add(width).is_some(),
+            "Tile right edge overflows u32"
+        );
+        assert!(
+            y.checked_add(height).is_some(),
+            "Tile bottom edge overflows u32"
+        );
+        Self {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    pub fn x(&self) -> u32 {
+        self.x
+    }
+
+    pub fn y(&self) -> u32 {
+        self.y
+    }
+
+    pub fn width(&self) -> u32 {
+        self.width
+    }
+
+    pub fn height(&self) -> u32 {
+        self.height
+    }
+
+    pub fn right(&self) -> u32 {
+        self.x + self.width
+    }
+
+    pub fn bottom(&self) -> u32 {
+        self.y + self.height
+    }
 }
 
 // Validates render settings, maps pixels to complex coordinates, and computes cancellable RGBA tiles.
@@ -57,7 +109,7 @@ impl RenderSpec {
         let byte_len = (width as usize)
             .checked_mul(height as usize)
             .and_then(|pixels| pixels.checked_mul(4))
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Image size overflow"))?;
+            .expect("Validated image dimensions must fit an RGBA buffer in usize");
         Ok(Self {
             width,
             height,
@@ -96,54 +148,51 @@ impl RenderSpec {
         let columns = self.width.div_ceil(TILE_SIDE) as usize;
         let x = (index % columns) as u32 * TILE_SIDE;
         let y = (index / columns) as u32 * TILE_SIDE;
-        Some(TileRect {
+        Some(TileRect::new(
             x,
             y,
-            width: TILE_SIDE.min(self.width - x),
-            height: TILE_SIDE.min(self.height - y),
-        })
+            TILE_SIDE.min(self.width - x),
+            TILE_SIDE.min(self.height - y),
+        ))
     }
 
-    fn coordinate(&self, x: u32, y: u32) -> [f64; 2] {
+    /// Recenters on a normalized image position (top-left is [0, 0]) and scales the span.
+    pub fn zoom_at(&self, position: [f64; 2], scale: f64) -> io::Result<Self> {
+        let center = self.coordinate(
+            position[0] * f64::from(self.width),
+            position[1] * f64::from(self.height),
+        );
+        Self::new(
+            self.width,
+            self.height,
+            center,
+            self.span * scale,
+            self.iterations,
+        )
+    }
+
+    fn coordinate(&self, x: f64, y: f64) -> [f64; 2] {
         let step = self.span / f64::from(self.width);
         [
-            self.center[0] + (f64::from(x) + 0.5 - f64::from(self.width) / 2.0) * step,
-            self.center[1] - (f64::from(y) + 0.5 - f64::from(self.height) / 2.0) * step,
+            self.center[0] + (x - f64::from(self.width) / 2.0) * step,
+            self.center[1] - (y - f64::from(self.height) / 2.0) * step,
         ]
     }
 
-    pub fn compute_tile(
-        &self,
-        rect: TileRect,
-        cancelled: impl Fn() -> bool,
-    ) -> io::Result<Option<Vec<u8>>> {
-        if rect.width == 0
-            || rect.height == 0
-            || rect.width > TILE_SIDE
-            || rect.height > TILE_SIDE
-            || rect
-                .x
-                .checked_add(rect.width)
-                .is_none_or(|x| x > self.width)
-            || rect
-                .y
-                .checked_add(rect.height)
-                .is_none_or(|y| y > self.height)
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "Invalid tile rectangle",
-            ));
-        }
+    pub fn compute_tile(&self, rect: TileRect, cancelled: impl Fn() -> bool) -> Option<Vec<u8>> {
+        assert!(
+            rect.right() <= self.width && rect.bottom() <= self.height,
+            "Tile rectangle exceeds image bounds"
+        );
         let mut pixels = Vec::with_capacity((rect.width * rect.height * 4) as usize);
-        for y in rect.y..rect.y + rect.height {
+        for y in rect.y..rect.bottom() {
             if cancelled() {
-                return Ok(None);
+                return None;
             }
-            for x in rect.x..rect.x + rect.width {
-                let [real, imaginary] = self.coordinate(x, y);
+            for x in rect.x..rect.right() {
+                let [real, imaginary] = self.coordinate(f64::from(x) + 0.5, f64::from(y) + 0.5);
                 let color = match escape(real, imaginary, self.iterations, &cancelled) {
-                    Orbit::Cancelled => return Ok(None),
+                    Orbit::Cancelled => return None,
                     Orbit::Interior => [0, 0, 0, 255],
                     Orbit::Escaped(iterations) => {
                         let shade = iterations as u8;
@@ -158,7 +207,7 @@ impl RenderSpec {
                 pixels.extend_from_slice(&color);
             }
         }
-        Ok(Some(pixels))
+        Some(pixels)
     }
 }
 
@@ -199,22 +248,14 @@ mod tests {
     #[test]
     fn pixel_centers_preserve_aspect_and_imaginary_axis_orientation() {
         let spec = RenderSpec::new(4, 2, [0.0, 0.0], 4.0, 10).unwrap();
-        assert_eq!(spec.coordinate(0, 0), [-1.5, 0.5]);
-        assert_eq!(spec.coordinate(3, 1), [1.5, -0.5]);
-        assert_eq!(
-            spec.tile(0),
-            Some(TileRect {
-                x: 0,
-                y: 0,
-                width: 4,
-                height: 2
-            })
-        );
+        assert_eq!(spec.coordinate(0.5, 0.5), [-1.5, 0.5]);
+        assert_eq!(spec.coordinate(3.5, 1.5), [1.5, -0.5]);
+        assert_eq!(spec.tile(0), Some(TileRect::new(0, 0, 4, 2)));
         assert_eq!(spec.tile(1), None);
     }
 
     #[test]
-    fn rejects_invalid_requests_and_tile_bounds() {
+    fn rejects_invalid_requests() {
         for (width, height, center, span, iterations) in [
             (0, 1, [0.0, 0.0], 1.0, 1),
             (4097, 1, [0.0, 0.0], 1.0, 1),
@@ -225,18 +266,70 @@ mod tests {
         ] {
             assert!(RenderSpec::new(width, height, center, span, iterations).is_err());
         }
-        let spec = RenderSpec::mandelbrot();
-        assert!(spec
-            .compute_tile(
-                TileRect {
-                    x: u32::MAX,
-                    y: 0,
-                    width: 1,
-                    height: 1
-                },
-                || false
-            )
-            .is_err());
+    }
+
+    #[test]
+    fn zoom_recenters_on_the_clicked_point_and_preserves_render_settings() {
+        let spec = RenderSpec::new(800, 400, [1.0, -2.0], 8.0, 37).unwrap();
+        for (scale, span, top_left) in [(0.5, 4.0, [1.0, 0.0]), (2.0, 16.0, [-5.0, 3.0])] {
+            let zoomed = spec.zoom_at([0.75, 0.25], scale).unwrap();
+            assert_eq!(zoomed.coordinate(400.0, 200.0), [3.0, -1.0]);
+            assert_eq!(zoomed.coordinate(0.0, 0.0), top_left);
+            assert_eq!(zoomed.span, span);
+            assert_eq!(
+                (zoomed.width, zoomed.height, zoomed.iterations),
+                (800, 400, 37)
+            );
+        }
+    }
+
+    #[test]
+    fn zoom_rejects_span_overflow_and_underflow() {
+        for (span, scale) in [(f64::MAX, 2.0), (f64::from_bits(1), 0.5)] {
+            let spec = RenderSpec::new(1, 1, [0.0, 0.0], span, 10).unwrap();
+            assert!(spec.zoom_at([0.5, 0.5], scale).is_err());
+        }
+    }
+
+    #[test]
+    fn selected_rectangle_fills_the_new_view() {
+        let spec = RenderSpec::new(800, 400, [1.0, -2.0], 8.0, 37).unwrap();
+        let zoomed = spec.zoom_at([0.5, 0.5], 0.5).unwrap();
+        assert_eq!(zoomed.coordinate(0.0, 0.0), spec.coordinate(200.0, 100.0));
+        assert_eq!(
+            zoomed.coordinate(800.0, 400.0),
+            spec.coordinate(600.0, 300.0)
+        );
+    }
+
+    #[test]
+    fn tile_rect_rejects_invalid_dimensions_and_overflow() {
+        for (x, y, width, height) in [
+            (0, 0, 0, 1),
+            (0, 0, 1, 0),
+            (0, 0, TILE_SIDE + 1, 1),
+            (0, 0, 1, TILE_SIDE + 1),
+            (u32::MAX, 0, 1, 1),
+            (0, u32::MAX, 1, 1),
+        ] {
+            assert!(std::panic::catch_unwind(|| TileRect::new(x, y, width, height)).is_err());
+        }
+        let rect = TileRect::new(
+            u32::MAX - TILE_SIDE,
+            u32::MAX - TILE_SIDE,
+            TILE_SIDE,
+            TILE_SIDE,
+        );
+        assert_eq!(rect.right(), u32::MAX);
+        assert_eq!(rect.bottom(), u32::MAX);
+    }
+
+    #[test]
+    fn compute_tile_rejects_rectangles_outside_its_image() {
+        let spec = RenderSpec::new(1, 1, [0.0, 0.0], 1.0, 10).unwrap();
+        for rect in [TileRect::new(1, 0, 1, 1), TileRect::new(0, 1, 1, 1)] {
+            assert!(std::panic::catch_unwind(|| spec.compute_tile(rect, || false)).is_err());
+        }
     }
 
     #[test]

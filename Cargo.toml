@@ -10,3 +10,14 @@ dear-app = "0.23.0"
 cranelift = "0.138"
 cranelift-jit = "0.138"
 cranelift-module = "0.138"
+
+[dev-dependencies]
+criterion = { version = "0.8.2", features = ["html_reports"] }
+
+[[bench]]
+name = "escape_benchmark"
+harness = false
+
+[[bench]]
+name = "escape4_benchmark"
+harness = false

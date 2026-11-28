@@ -94,18 +94,33 @@ Generated code runs with the process's privileges, not in a sandbox.
 
 ### Benchmark
 
-Run `cargo run --release --example escape_benchmark` to compare the actual Rust
+Run `cargo bench --bench escape_benchmark` to compare the actual Rust
 kernel with the JIT, including cancellation polling against the same zero flag.
-The benchmark checks results, warms both kernels, rotates execution order over
-nine samples, and reports median times for initial-view, interior, and immediately
-escaping points. It also measures an indirect Rust call to distinguish call
+The benchmark checks every point against Rust before measurement. Criterion
+handles warm-up, sampling, statistical estimates, and confidence intervals for
+initial-view, interior, and immediately escaping points. It also measures an
+indirect Rust call to distinguish call
 overhead from kernel execution. Compilation, point allocation, GPU work, and
 multi-threaded rendering are excluded. Cranelift uses its default optimization
-settings, printed alongside the IR. Use release mode for meaningful comparisons.
+settings (`none`). `cargo bench` uses optimized builds.
+
+Both suites report time per full workload pass and throughput in pixels per second.
+Criterion is a development-only dependency; it is not linked into the viewer.
+HTML reports and measurement data are saved under `target/criterion/`.
+To save and compare a named baseline:
+
+```sh
+cargo bench --bench escape4_benchmark -- --save-baseline before
+cargo bench --bench escape4_benchmark -- --baseline before
+```
+
+Append a filter after `--` to run selected cases, for example
+`cargo bench --bench escape4_benchmark -- immediate_escape`.
+Criterion runs cases separately rather than using the former rotating-order harness.
 
 ### Four-point SIMD experiment
 
-Run `cargo run --release --example escape4_benchmark` to compare `escape4` in
+Run `cargo bench --bench escape4_benchmark` to compare `escape4` in
 plain Rust, four sequential scalar Cranelift calls inside one native batch call,
 and two `F64X2` vectors processing all four pixels in lockstep. The scalar batch
 reuses the scalar IR generator; the viewer uses the SIMD batch implementation.
@@ -121,13 +136,13 @@ The batch C ABI takes input, flag, and output pointers plus the iteration limit;
 its `u32` return is a status (zero for success, one for cancellation), while the
 four counts are written to the output buffer.
 
-The benchmark checks every batch against Rust before timing, rotates three
-implementations over nine samples, and reports medians and ranges at Cranelift
+The benchmark checks every batch against Rust before timing, and Criterion
+measures all three implementations separately at Cranelift
 optimization levels `none` and `speed`. Inputs normally group four neighboring
 horizontal pixels; an additional mixed interior/exterior workload demonstrates
 lane divergence. Compilation, input allocation, GPU work, and worker scheduling
 are excluded. There are no performance pass/fail thresholds.
-Run `cargo test --example escape4_benchmark` for mixed-lane, iteration-boundary,
+Run `cargo test --bin hyperfractal jit4::tests` for mixed-lane, iteration-boundary,
 nonfinite-input, grid/permutation, and cross-thread cancellation regression tests.
 
 # Desired features

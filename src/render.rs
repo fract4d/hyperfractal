@@ -439,7 +439,10 @@ fn coordinate(shared: &Shared, wake: &Wake) -> io::Result<()> {
 }
 
 fn compute(shared: &Shared, wake: &Wake) -> io::Result<()> {
-    let kernel = JitEscape4::new("none").map_err(io::Error::other)?;
+    let mandelbrot =
+        JitEscape4::new(crate::escape::Fractal::Mandelbrot, "none").map_err(io::Error::other)?;
+    let burning_ship =
+        JitEscape4::new(crate::escape::Fractal::BurningShip, "none").map_err(io::Error::other)?;
     let mut last_id = 0;
     loop {
         let job = {
@@ -457,17 +460,17 @@ fn compute(shared: &Shared, wake: &Wake) -> io::Result<()> {
             }
         };
         last_id = job.id;
+        let kernel = match job.spec.fractal() {
+            crate::escape::Fractal::Mandelbrot => &mandelbrot,
+            crate::escape::Fractal::BurningShip => &burning_ship,
+        };
+        let escape4 = kernel.evaluator(true);
         while !job.is_cancelled() {
             let index = job.next_tile.fetch_add(1, Ordering::Relaxed);
             let Some(rect) = job.spec.tile(index) else {
                 break;
             };
-            let Some(pixels) =
-                job.spec
-                    .compute_tile(rect, &job.cancel_flag, |points, limit, flag| {
-                        kernel.call(true, points, limit, flag)
-                    })
-            else {
+            let Some(pixels) = job.spec.compute_tile(rect, &job.cancel_flag, &escape4) else {
                 break;
             };
             if !job.publish(
@@ -488,7 +491,7 @@ fn compute(shared: &Shared, wake: &Wake) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::escape::escape4;
+    use crate::escape::{burning_ship_escape4, Fractal};
     use std::time::{Duration, Instant};
 
     fn ready(engine: &RenderEngine, session: &RenderSession) -> CpuImage {
@@ -509,35 +512,40 @@ mod tests {
     #[test]
     fn odd_sized_tiled_output_matches_sequential_reference() {
         let mut engine = RenderEngine::new(3, || {}).unwrap();
-        for (width, height) in [
-            (137, 79),
-            (138, 3),
-            (139, 5),
-            (1, 3),
-            (2, 2),
-            (3, 1),
-            (4, 1),
-        ] {
-            let spec = RenderSpec::new(width, height, [-0.5, 0.0], 3.5, 100).unwrap();
-            let session = engine.request(spec.clone()).unwrap();
-            let mut image = ready(&engine, &session);
-            while image.accepted() < spec.tile_count() {
-                let RenderMessage::Tile(tile) = session
-                    .receiver
-                    .recv_timeout(Duration::from_secs(5))
+        for fractal in crate::escape::Fractal::ALL {
+            let escape4 = fractal.escape4();
+            for (width, height) in [
+                (137, 79),
+                (138, 3),
+                (139, 5),
+                (1, 3),
+                (2, 2),
+                (3, 1),
+                (4, 1),
+            ] {
+                let spec = RenderSpec::new(width, height, [-0.5, 0.0], 3.5, 100)
                     .unwrap()
-                else {
-                    panic!("duplicate image preparation");
-                };
-                assert!(image.accept(&tile).unwrap());
-            }
-            let cancel_flag = AtomicU32::new(0);
-            for y in 0..spec.height() {
-                for x in 0..spec.width() {
-                    let rect = TileRect::new(x, y, 1, 1);
-                    let expected = spec.compute_tile(rect, &cancel_flag, escape4).unwrap();
-                    let start = ((y * spec.width() + x) * 4) as usize;
-                    assert_eq!(&image.pixels[start..start + 4], expected);
+                    .with_fractal(fractal);
+                let session = engine.request(spec.clone()).unwrap();
+                let mut image = ready(&engine, &session);
+                while image.accepted() < spec.tile_count() {
+                    let RenderMessage::Tile(tile) = session
+                        .receiver
+                        .recv_timeout(Duration::from_secs(5))
+                        .unwrap()
+                    else {
+                        panic!("duplicate image preparation");
+                    };
+                    assert!(image.accept(&tile).unwrap());
+                }
+                let cancel_flag = AtomicU32::new(0);
+                for y in 0..spec.height() {
+                    for x in 0..spec.width() {
+                        let rect = TileRect::new(x, y, 1, 1);
+                        let expected = spec.compute_tile(rect, &cancel_flag, escape4).unwrap();
+                        let start = ((y * spec.width() + x) * 4) as usize;
+                        assert_eq!(&image.pixels[start..start + 4], expected);
+                    }
                 }
             }
         }
@@ -567,7 +575,11 @@ mod tests {
             thread::sleep(Duration::from_millis(1));
         }
         let new = engine
-            .request(RenderSpec::new(9, 7, [0.0, 0.0], 1.0, 10).unwrap())
+            .request(
+                RenderSpec::new(9, 7, [-1.0, -1.0], 0.01, 10)
+                    .unwrap()
+                    .with_fractal(Fractal::BurningShip),
+            )
             .unwrap();
         let mut image = ready(&engine, &new);
         assert_ne!(old_flag.load(Ordering::Relaxed), 0);
@@ -589,6 +601,12 @@ mod tests {
         else {
             panic!("expected new tile");
         };
+        assert_eq!(image.spec.fractal(), Fractal::BurningShip);
+        let expected = image
+            .spec
+            .compute_tile(tile.rect, &AtomicU32::new(0), burning_ship_escape4)
+            .unwrap();
+        assert_eq!(tile.pixels, expected);
         assert!(image.accept(&tile).unwrap());
         assert!(engine.activate(old.id).is_err());
         engine.shutdown().unwrap();

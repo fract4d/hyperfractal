@@ -6,7 +6,7 @@ use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{default_libcall_names, FuncId, Linkage, Module, ModuleError};
 use std::sync::atomic::AtomicU32;
 
-use crate::escape::Orbit;
+use crate::escape::{Fractal, Orbit};
 
 type EscapeFn = unsafe extern "C" fn(f64, f64, u32, *const u32) -> i64;
 
@@ -16,11 +16,11 @@ pub(crate) struct JitEscape {
     function: EscapeFn,
 }
 
-// Builds the Mandelbrot loop in Cranelift IR and invokes its native implementation.
+// Builds the selected recurrence in Cranelift IR and invokes its native implementation.
 impl JitEscape {
-    pub(crate) fn new(print_ir: bool) -> Result<Self, Box<ModuleError>> {
+    pub(crate) fn new(fractal: Fractal, print_ir: bool) -> Result<Self, Box<ModuleError>> {
         let mut module = JITModule::new(JITBuilder::new(default_libcall_names())?);
-        let id = Self::define(&mut module, print_ir)?;
+        let id = Self::define(&mut module, fractal, print_ir)?;
         module.finalize_definitions()?;
         let code = module.get_finalized_function(id);
         // SAFETY: The host C ABI and F64/F64/I32/pointer -> I64 signature match EscapeFn.
@@ -33,6 +33,7 @@ impl JitEscape {
 
     pub(crate) fn define(
         module: &mut JITModule,
+        fractal: Fractal,
         print_ir: bool,
     ) -> Result<FuncId, Box<ModuleError>> {
         let mut context = module.make_context();
@@ -106,6 +107,11 @@ impl JitEscape {
         builder.ins().brif(stop, cancelled, &[], iterate, &[]);
 
         builder.switch_to_block(iterate);
+        let (zr, zi) = if fractal == Fractal::BurningShip {
+            (builder.ins().fabs(zr), builder.ins().fabs(zi))
+        } else {
+            (zr, zi)
+        };
         let zr_squared = builder.ins().fmul(zr, zr);
         let zi_squared = builder.ins().fmul(zi, zi);
         let difference = builder.ins().fsub(zr_squared, zi_squared);
@@ -190,7 +196,7 @@ mod tests {
 
     #[test]
     fn native_calls_handle_known_points_iteration_boundaries_and_unsigned_limits() {
-        let escape = JitEscape::new(false).unwrap();
+        let escape = JitEscape::new(Fractal::Mandelbrot, false).unwrap();
         let cancelled = AtomicU32::new(0);
         for (real, imaginary, limit, expected) in [
             (0.0, 0.0, 1000, Orbit::Interior),
@@ -216,43 +222,57 @@ mod tests {
 
     #[test]
     fn native_grid_matches_rust_reference() {
-        let escape = JitEscape::new(false).unwrap();
-        let cancelled = AtomicU32::new(0);
-        for limit in [0, 1, 2, 100] {
-            for y in 0..=48 {
-                for x in 0..=64 {
-                    let real = -2.0 + f64::from(x) * 3.0 / 64.0;
-                    let imaginary = -1.25 + f64::from(y) * 2.5 / 48.0;
-                    assert_eq!(
-                        escape.call(real, imaginary, limit, &cancelled),
-                        native_escape(real, imaginary, limit, &cancelled),
-                        "point ({real}, {imaginary}), limit {limit}",
-                    );
+        for fractal in Fractal::ALL {
+            let escape = JitEscape::new(fractal, false).unwrap();
+            let native_escape = fractal.escape();
+            let cancelled = AtomicU32::new(0);
+            for limit in [0, 1, 2, 100] {
+                for y in 0..=48 {
+                    for x in 0..=64 {
+                        let real = -2.0 + f64::from(x) * 3.0 / 64.0;
+                        let imaginary = -1.25 + f64::from(y) * 2.5 / 48.0;
+                        assert_eq!(
+                            escape.call(real, imaginary, limit, &cancelled),
+                            native_escape(real, imaginary, limit, &cancelled),
+                            "point ({real}, {imaginary}), limit {limit}",
+                        );
+                    }
                 }
             }
+            for [real, imaginary] in [[-1.0, -1.0], [-1.0, 1.0], [-1.5, -0.5]] {
+                assert_eq!(
+                    escape.call(real, imaginary, 100, &cancelled),
+                    native_escape(real, imaginary, 100, &cancelled)
+                );
+            }
+            cancelled.store(1, Ordering::Relaxed);
+            assert_eq!(escape.call(0.0, 0.0, 100, &cancelled), Orbit::Cancelled);
+            assert_eq!(escape.call(0.0, 0.0, 0, &cancelled), Orbit::Interior);
         }
     }
 
     #[test]
     fn jit_cancels_inside_a_non_escaping_pixel() {
-        let cancelled = AtomicU32::new(0);
-        let (started, starting) = mpsc::sync_channel(0);
-        let (finished, result) = mpsc::sync_channel(1);
-        thread::scope(|scope| {
-            scope.spawn(|| {
-                let escape = JitEscape::new(false).unwrap();
-                started.send(()).unwrap();
-                finished
-                    .send(escape.call(0.0, 0.0, u32::MAX, &cancelled))
-                    .unwrap();
+        for fractal in Fractal::ALL {
+            let cancelled = AtomicU32::new(0);
+            let (started, starting) = mpsc::sync_channel(0);
+            let (finished, result) = mpsc::sync_channel(1);
+            thread::scope(|scope| {
+                scope.spawn(|| {
+                    let escape = JitEscape::new(fractal, false).unwrap();
+                    started.send(()).unwrap();
+                    finished
+                        .send(escape.call(0.0, 0.0, u32::MAX, &cancelled))
+                        .unwrap();
+                });
+                starting.recv_timeout(Duration::from_secs(5)).unwrap();
+                thread::sleep(Duration::from_millis(10));
+                cancelled.store(1, Ordering::Relaxed);
+                assert_eq!(
+                    result.recv_timeout(Duration::from_secs(2)).unwrap(),
+                    Orbit::Cancelled
+                );
             });
-            starting.recv_timeout(Duration::from_secs(5)).unwrap();
-            thread::sleep(Duration::from_millis(10));
-            cancelled.store(1, Ordering::Relaxed);
-            assert_eq!(
-                result.recv_timeout(Duration::from_secs(2)).unwrap(),
-                Orbit::Cancelled
-            );
-        });
+        }
     }
 }

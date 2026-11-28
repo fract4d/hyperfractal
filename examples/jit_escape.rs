@@ -5,10 +5,10 @@ mod escape;
 #[path = "..\\src\\jit.rs"]
 mod jit;
 
-use escape::Orbit;
+use escape::{Fractal, Orbit};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let kernel = jit::JitEscape::new(true)?;
+    let kernel = jit::JitEscape::new(Fractal::Mandelbrot, true)?;
     let cancelled = AtomicU32::new(0);
     for (real, imaginary, limit, expected) in [
         (0.0, 0.0, 1000, Orbit::Interior),

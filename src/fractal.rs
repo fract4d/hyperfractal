@@ -3,12 +3,12 @@ use std::{
     sync::atomic::{AtomicU32, Ordering},
 };
 
-use crate::escape::{Counts, Points};
+use crate::escape::{Counts, Fractal, Points};
 
 pub const MAX_DIMENSION: u32 = 4096;
 pub const TILE_SIDE: u32 = 64;
 
-/// Immutable image dimensions and Mandelbrot parameters shared by render workers.
+/// Immutable image dimensions, fractal choice, and view parameters shared by workers.
 #[derive(Clone, Debug)]
 pub struct RenderSpec {
     width: u32,
@@ -17,6 +17,7 @@ pub struct RenderSpec {
     center: [f64; 2],
     span: f64,
     iterations: u32,
+    fractal: Fractal,
 }
 
 /// Immutable pixel bounds of a nonempty tile with non-overflowing edges.
@@ -122,6 +123,7 @@ impl RenderSpec {
             center,
             span,
             iterations,
+            fractal: Fractal::Mandelbrot,
         })
     }
 
@@ -132,6 +134,15 @@ impl RenderSpec {
 
     pub fn width(&self) -> u32 {
         self.width
+    }
+
+    pub(crate) fn fractal(&self) -> Fractal {
+        self.fractal
+    }
+
+    pub(crate) fn with_fractal(mut self, fractal: Fractal) -> Self {
+        self.fractal = fractal;
+        self
     }
 
     pub fn height(&self) -> u32 {
@@ -174,6 +185,7 @@ impl RenderSpec {
             self.span * scale,
             self.iterations,
         )
+        .map(|spec| spec.with_fractal(self.fractal))
     }
 
     fn coordinate(&self, x: f64, y: f64) -> [f64; 2] {
@@ -232,7 +244,39 @@ impl RenderSpec {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::escape::escape4;
+    use crate::escape::escape4 as native_escape4;
+
+    #[test]
+    fn switching_fractals_preserves_the_view_and_zoom_keeps_the_choice() {
+        let original = RenderSpec::new(137, 79, [-1.5, -0.5], 1.25, 200).unwrap();
+        let ship = original.clone().with_fractal(Fractal::BurningShip);
+        assert_eq!(
+            (
+                ship.width,
+                ship.height,
+                ship.center,
+                ship.span,
+                ship.iterations,
+                ship.byte_len
+            ),
+            (
+                original.width,
+                original.height,
+                original.center,
+                original.span,
+                original.iterations,
+                original.byte_len
+            ),
+        );
+        let zoomed = ship.zoom_at([0.25, 0.75], 0.5).unwrap();
+        assert_eq!(zoomed.fractal(), Fractal::BurningShip);
+        assert_eq!(
+            zoomed.center,
+            original.coordinate(0.25 * 137.0, 0.75 * 79.0)
+        );
+        assert_eq!(zoomed.span, original.span * 0.5);
+        assert_eq!(original.fractal(), Fractal::Mandelbrot);
+    }
 
     #[test]
     fn compute_tile_batches_rows_and_pads_only_unused_lanes() {
@@ -347,7 +391,7 @@ mod tests {
             assert!(std::panic::catch_unwind(|| spec.compute_tile(
                 rect,
                 &AtomicU32::new(0),
-                escape4
+                native_escape4
             ))
             .is_err());
         }

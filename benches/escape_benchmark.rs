@@ -48,12 +48,11 @@ fn grid(first: [f64; 2], last: [f64; 2], size: [u32; 2]) -> Vec<[f64; 2]> {
 }
 
 fn benchmark_escape(c: &mut Criterion) {
-    let compiled = jit::JitEscape::new(false).expect("Failed to compile scalar JIT benchmark");
+    let compiled = jit::JitEscape::new(escape::Fractal::Mandelbrot, false)
+        .expect("Failed to compile scalar JIT benchmark");
     let cancelled = AtomicU32::new(0);
-    let native =
-        |real, imaginary, limit, flag: &AtomicU32| escape::escape(real, imaginary, limit, flag);
-    let pointer = black_box(escape::escape as fn(f64, f64, u32, &AtomicU32) -> escape::Orbit);
-    let indirect = |real, imaginary, limit, flag: &AtomicU32| pointer(real, imaginary, limit, flag);
+    let native = escape::escape;
+    let indirect = black_box(escape::escape as escape::EscapeFn);
     let generated =
         |real, imaginary, limit, flag: &AtomicU32| compiled.call(real, imaginary, limit, flag);
 

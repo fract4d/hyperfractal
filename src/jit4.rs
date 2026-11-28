@@ -7,7 +7,7 @@ use cranelift_module::{default_libcall_names, FuncId, Linkage, Module, ModuleErr
 use std::sync::atomic::AtomicU32;
 
 use crate::{
-    escape::{Counts, Points},
+    escape::{Counts, Fractal, Points},
     jit,
 };
 type Escape4Fn = unsafe extern "C" fn(*const [f64; 2], u32, *const u32, *mut u32) -> u32;
@@ -21,12 +21,12 @@ pub(crate) struct JitEscape4 {
 
 // Compiles the batch kernels once and keeps their code alive during synchronous calls.
 impl JitEscape4 {
-    pub(crate) fn new(opt_level: &str) -> Result<Self, Box<ModuleError>> {
+    pub(crate) fn new(fractal: Fractal, opt_level: &str) -> Result<Self, Box<ModuleError>> {
         let builder = JITBuilder::with_flags(&[("opt_level", opt_level)], default_libcall_names())?;
         let mut module = JITModule::new(builder);
-        let escape = jit::JitEscape::define(&mut module, false)?;
-        let scalar = define_escape4(&mut module, Some(escape))?;
-        let simd = define_escape4(&mut module, None)?;
+        let escape = jit::JitEscape::define(&mut module, fractal, false)?;
+        let scalar = define_escape4(&mut module, Some(escape), fractal)?;
+        let simd = define_escape4(&mut module, None, fractal)?;
         module.finalize_definitions()?;
         // SAFETY: Both definitions use the host C ABI and the exact Escape4Fn signature.
         let scalar = unsafe {
@@ -43,15 +43,20 @@ impl JitEscape4 {
         })
     }
 
-    pub(crate) fn call(
+    /// Selects a callable once while borrowing its executable-memory owner.
+    pub(crate) fn evaluator(&self, simd: bool) -> impl Fn(&Points, u32, &AtomicU32) -> Counts + '_ {
+        let function = if simd { self.simd } else { self.scalar };
+        move |points, limit, cancelled| self.call(function, points, limit, cancelled)
+    }
+
+    fn call(
         &self,
-        simd: bool,
+        function: Escape4Fn,
         points: &Points,
         limit: u32,
         cancelled: &AtomicU32,
     ) -> Counts {
         let mut counts = [0; 4];
-        let function = if simd { self.simd } else { self.scalar };
         // SAFETY: Code, four input points, four output slots, and the aligned atomic
         // remain alive for the call; the input and output buffers do not overlap.
         let status = unsafe {
@@ -83,6 +88,7 @@ impl Drop for JitEscape4 {
 fn define_escape4(
     module: &mut JITModule,
     scalar: Option<FuncId>,
+    fractal: Fractal,
 ) -> Result<FuncId, Box<ModuleError>> {
     let mut context = module.make_context();
     context.func.signature = module.make_signature();
@@ -218,6 +224,11 @@ fn define_escape4(
             let zi = state[base + 1];
             let active = state[base + 2];
             let counts = state[base + 3];
+            let (zr, zi) = if fractal == Fractal::BurningShip {
+                (b.ins().fabs(zr), b.ins().fabs(zi))
+            } else {
+                (zr, zi)
+            };
             let zr_squared = b.ins().fmul(zr, zr);
             let zi_squared = b.ins().fmul(zi, zi);
             let difference = b.ins().fsub(zr_squared, zi_squared);
@@ -267,7 +278,6 @@ fn define_escape4(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::escape::escape4;
     use std::{
         sync::{atomic::Ordering, mpsc},
         thread,
@@ -276,41 +286,53 @@ mod tests {
 
     #[test]
     fn mixed_lanes_boundaries_and_nonfinite_inputs_match() {
-        for opt_level in ["none", "speed"] {
-            let compiled = JitEscape4::new(opt_level).unwrap();
-            let flag = AtomicU32::new(0);
-            let points = [[3.0, 0.0], [2.0, 0.0], [0.0, 0.0], [1.0, 1.0]];
-            for limit in [0, 1, 2, 63, 64, 65, 1000] {
-                let expected = escape4(&points, limit, &flag);
-                assert_eq!(compiled.call(false, &points, limit, &flag), expected);
-                assert_eq!(compiled.call(true, &points, limit, &flag), expected);
-            }
-            assert_eq!(escape4(&points, 2, &flag), Some([1, 2, 0, 2]));
-            for points in [
-                [
-                    [f64::NAN, 0.0],
-                    [f64::INFINITY, 0.0],
-                    [0.0, f64::NEG_INFINITY],
-                    [f64::MAX, 0.0],
-                ],
-                [[3.0, 0.0], [2.0, 0.0], [1.0, 1.0], [-3.0, 0.0]],
-            ] {
-                for limit in [1, 2, 100, u32::MAX] {
-                    // NaN lanes never escape, so use a bounded limit for that batch.
-                    if points[0][0].is_nan() && limit == u32::MAX {
-                        continue;
-                    }
+        for fractal in Fractal::ALL {
+            let escape4 = fractal.escape4();
+            for opt_level in ["none", "speed"] {
+                let compiled = JitEscape4::new(fractal, opt_level).unwrap();
+                let scalar = compiled.evaluator(false);
+                let simd = compiled.evaluator(true);
+                let flag = AtomicU32::new(0);
+                let points = [[3.0, 0.0], [2.0, 0.0], [0.0, 0.0], [1.0, 1.0]];
+                for limit in [0, 1, 2, 63, 64, 65, 1000] {
                     let expected = escape4(&points, limit, &flag);
-                    assert_eq!(compiled.call(false, &points, limit, &flag), expected);
-                    assert_eq!(compiled.call(true, &points, limit, &flag), expected);
+                    assert_eq!(scalar(&points, limit, &flag), expected);
+                    assert_eq!(simd(&points, limit, &flag), expected);
                 }
-            }
-            flag.store(1, Ordering::Relaxed);
-            assert_eq!(escape4(&points, 0, &flag), Some([0; 4]));
-            assert_eq!(escape4(&points, 100, &flag), None);
-            for simd in [false, true] {
-                assert_eq!(compiled.call(simd, &points, 0, &flag), Some([0; 4]));
-                assert_eq!(compiled.call(simd, &points, 100, &flag), None);
+                assert_eq!(escape4(&points, 2, &flag), Some([1, 2, 0, 2]));
+                for points in [
+                    [
+                        [f64::NAN, 0.0],
+                        [f64::INFINITY, 0.0],
+                        [0.0, f64::NEG_INFINITY],
+                        [f64::MAX, 0.0],
+                    ],
+                    [[3.0, 0.0], [2.0, 0.0], [1.0, 1.0], [-3.0, 0.0]],
+                ] {
+                    for limit in [1, 2, 100, u32::MAX] {
+                        // NaN lanes never escape, so use a bounded limit for that batch.
+                        if points[0][0].is_nan() && limit == u32::MAX {
+                            continue;
+                        }
+                        let expected = escape4(&points, limit, &flag);
+                        assert_eq!(scalar(&points, limit, &flag), expected);
+                        assert_eq!(simd(&points, limit, &flag), expected);
+                    }
+                }
+                let ship_points = [[-1.0, -1.0], [-1.0, 1.0], [-1.5, -0.5], [3.0, 0.0]];
+                for generated in [&scalar, &simd] {
+                    assert_eq!(
+                        generated(&ship_points, 100, &flag),
+                        escape4(&ship_points, 100, &flag)
+                    );
+                }
+                flag.store(1, Ordering::Relaxed);
+                assert_eq!(escape4(&points, 0, &flag), Some([0; 4]));
+                assert_eq!(escape4(&points, 100, &flag), None);
+                for generated in [&scalar, &simd] {
+                    assert_eq!(generated(&points, 0, &flag), Some([0; 4]));
+                    assert_eq!(generated(&points, 100, &flag), None);
+                }
             }
         }
     }
@@ -330,15 +352,20 @@ mod tests {
             })
             .collect();
         let flag = AtomicU32::new(0);
-        for opt_level in ["none", "speed"] {
-            let compiled = JitEscape4::new(opt_level).unwrap();
-            for limit in [0, 1, 2, 100] {
-                for points in &batches {
-                    for shift in 0..4 {
-                        let points = std::array::from_fn(|i| points[(i + shift) % 4]);
-                        let expected = escape4(&points, limit, &flag);
-                        assert_eq!(compiled.call(false, &points, limit, &flag), expected);
-                        assert_eq!(compiled.call(true, &points, limit, &flag), expected);
+        for fractal in Fractal::ALL {
+            let escape4 = fractal.escape4();
+            for opt_level in ["none", "speed"] {
+                let compiled = JitEscape4::new(fractal, opt_level).unwrap();
+                let scalar = compiled.evaluator(false);
+                let simd = compiled.evaluator(true);
+                for limit in [0, 1, 2, 100] {
+                    for points in &batches {
+                        for shift in 0..4 {
+                            let points = std::array::from_fn(|i| points[(i + shift) % 4]);
+                            let expected = escape4(&points, limit, &flag);
+                            assert_eq!(scalar(&points, limit, &flag), expected);
+                            assert_eq!(simd(&points, limit, &flag), expected);
+                        }
                     }
                 }
             }
@@ -347,27 +374,31 @@ mod tests {
 
     #[test]
     fn cancellation_interrupts_each_implementation_inside_a_batch() {
-        for implementation in 0..3 {
-            let flag = AtomicU32::new(0);
-            let (started, starting) = mpsc::sync_channel(0);
-            let (finished, result) = mpsc::sync_channel(1);
-            thread::scope(|scope| {
-                scope.spawn(|| {
-                    let compiled = JitEscape4::new("speed").unwrap();
-                    let points = [[3.0, 0.0], [0.0, 0.0], [2.0, 0.0], [-1.0, 0.0]];
-                    started.send(()).unwrap();
-                    let counts = if implementation == 0 {
-                        escape4(&points, u32::MAX, &flag)
-                    } else {
-                        compiled.call(implementation == 2, &points, u32::MAX, &flag)
-                    };
-                    finished.send(counts).unwrap();
+        for fractal in Fractal::ALL {
+            let escape4 = fractal.escape4();
+            for implementation in 0..3 {
+                let flag = AtomicU32::new(0);
+                let (started, starting) = mpsc::sync_channel(0);
+                let (finished, result) = mpsc::sync_channel(1);
+                thread::scope(|scope| {
+                    scope.spawn(|| {
+                        let compiled = JitEscape4::new(fractal, "speed").unwrap();
+                        let generated = compiled.evaluator(implementation == 2);
+                        let points = [[3.0, 0.0], [0.0, 0.0], [2.0, 0.0], [-1.0, 0.0]];
+                        started.send(()).unwrap();
+                        let counts = if implementation == 0 {
+                            escape4(&points, u32::MAX, &flag)
+                        } else {
+                            generated(&points, u32::MAX, &flag)
+                        };
+                        finished.send(counts).unwrap();
+                    });
+                    starting.recv_timeout(Duration::from_secs(5)).unwrap();
+                    thread::sleep(Duration::from_millis(10));
+                    flag.store(1, Ordering::Relaxed);
+                    assert_eq!(result.recv_timeout(Duration::from_secs(2)).unwrap(), None);
                 });
-                starting.recv_timeout(Duration::from_secs(5)).unwrap();
-                thread::sleep(Duration::from_millis(10));
-                flag.store(1, Ordering::Relaxed);
-                assert_eq!(result.recv_timeout(Duration::from_secs(2)).unwrap(), None);
-            });
+            }
         }
     }
 }

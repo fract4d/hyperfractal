@@ -10,6 +10,7 @@ use dear_app::{
 };
 
 use crate::{
+    escape::Fractal,
     fractal::{RenderSpec, TileRect, TILE_SIDE},
     render::{CpuImage, RenderEngine, RenderMessage, RenderSession},
 };
@@ -113,7 +114,7 @@ impl ImageInteraction {
 /// Persistent GUI state coordinating background computation and incremental image display.
 pub struct FractalApp {
     spec: RenderSpec,
-    // Defer navigation so the current frame can still draw its registered texture.
+    // Defer view changes so the current frame can still draw its registered texture.
     pending_spec: Option<RenderSpec>,
     navigation_error: Option<io::Error>,
     interaction: ImageInteraction,
@@ -154,6 +155,21 @@ impl FractalApp {
             update_bytes: 0,
             max_update_ms: 0.0,
         }
+    }
+
+    fn choose_fractal(&mut self, ui: &Ui) -> bool {
+        let mut selected = Fractal::ALL
+            .iter()
+            .position(|&fractal| fractal == self.spec.fractal())
+            .expect("Selected fractal must be in the menu");
+        let names = Fractal::ALL.map(Fractal::name);
+        if !ui.combo_simple_string("Fractal", &mut selected, &names) {
+            return false;
+        }
+        self.pending_spec = Some(self.spec.clone().with_fractal(Fractal::ALL[selected]));
+        self.navigation_error = None;
+        self.interaction = ImageInteraction::default();
+        true
     }
 
     fn validate_gpu(&self, gpu: &GpuApi<'_>, stage: ApplicationStage) -> Result<(), RunError> {
@@ -462,7 +478,8 @@ impl Application for FractalApp {
             .map_err(|error| RunError::application(ApplicationStage::Frame, error))?;
         let display = ui.io().display_size();
         let mut navigation = None;
-        ui.window("Mandelbrot")
+        let mut fractal_changed = false;
+        ui.window("Fractal")
             .position([0.0, 0.0], Condition::Always)
             .size(display, Condition::Always)
             .flags(
@@ -478,6 +495,7 @@ impl Application for FractalApp {
                 if let Some(error) = &self.error {
                     ui.text_colored([1.0, 0.3, 0.3, 1.0], format!("Render failed: {error}"));
                 } else {
+                    fractal_changed = self.choose_fractal(ui);
                     let accepted = self.image.as_ref().map_or(0, CpuImage::accepted);
                     let total = self.spec.tile_count();
                     let status = if self.restoring.is_some() {
@@ -516,7 +534,7 @@ impl Application for FractalApp {
                     } else {
                         ui.dummy(size);
                     }
-                    if self.error.is_none() {
+                    if self.error.is_none() && !fractal_changed {
                         navigation = self.interaction.update(ui);
                     }
                 } else {
@@ -534,6 +552,8 @@ impl Application for FractalApp {
                     self.navigation_error = Some(error);
                 }
             }
+        }
+        if fractal_changed || navigation.is_some() {
             context
                 .wake_handle()
                 .request_redraw()
@@ -607,8 +627,96 @@ fn fit_image(image: [u32; 2], available: [f32; 2]) -> [f32; 2] {
 mod tests {
     use super::*;
 
+    static IMGUI_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn fractal_dropdown_queues_switches_without_changing_the_current_view() {
+        let _guard = IMGUI_TEST_LOCK.lock().unwrap();
+        let mut context = dear_app::imgui::Context::create();
+        context
+            .set_ini_filename::<std::path::PathBuf>(None)
+            .unwrap();
+        context.io_mut().set_display_size([640.0, 480.0]);
+        context.io_mut().set_delta_time(1.0 / 60.0);
+        context.io_mut().set_config_input_trickle_event_queue(false);
+        context
+            .font_atlas()
+            .try_claim_legacy_renderer()
+            .unwrap()
+            .build();
+        let mut app = FractalApp::new(RenderSpec::new(137, 79, [-1.5, -0.5], 1.25, 200).unwrap());
+        let padding = context.style().window_padding()[1];
+        fn draw(ui: &Ui, app: &mut FractalApp) -> (bool, [f32; 2], [f32; 2], f32, f32) {
+            let mut changed = false;
+            let mut center = [0.0; 2];
+            let mut bottom = [0.0; 2];
+            ui.window("Selector test")
+                .position([10.0, 20.0], Condition::Always)
+                .size([400.0, 240.0], Condition::Always)
+                .flags(WindowFlags::NO_TITLE_BAR | WindowFlags::NO_MOVE | WindowFlags::NO_RESIZE)
+                .build(|| {
+                    changed = app.choose_fractal(ui);
+                    let low = ui.item_rect_min();
+                    let high = ui.item_rect_max();
+                    center = [(low[0] + high[0]) * 0.5, (low[1] + high[1]) * 0.5];
+                    bottom = [low[0], high[1]];
+                });
+            (
+                changed,
+                center,
+                bottom,
+                ui.text_line_height(),
+                ui.text_line_height_with_spacing(),
+            )
+        }
+        for (index, expected) in [(1, Fractal::BurningShip), (0, Fractal::Mandelbrot)] {
+            let (changed, center, bottom, height, spacing) = draw(context.frame(), &mut app);
+            assert!(!changed);
+            let _ = context.render_legacy();
+            context.io_mut().add_mouse_pos_event(center);
+            assert!(!draw(context.frame(), &mut app).0);
+            let _ = context.render_legacy();
+            context
+                .io_mut()
+                .add_mouse_button_event(MouseButton::Left, true);
+            assert!(!draw(context.frame(), &mut app).0);
+            let _ = context.render_legacy();
+            context
+                .io_mut()
+                .add_mouse_button_event(MouseButton::Left, false);
+            assert!(!draw(context.frame(), &mut app).0);
+            let _ = context.render_legacy();
+            context.io_mut().add_mouse_pos_event([
+                bottom[0] + 10.0,
+                bottom[1] + padding + height * 0.5 + index as f32 * spacing,
+            ]);
+            assert!(!draw(context.frame(), &mut app).0);
+            let _ = context.render_legacy();
+            context
+                .io_mut()
+                .add_mouse_button_event(MouseButton::Left, true);
+            assert!(!draw(context.frame(), &mut app).0);
+            let _ = context.render_legacy();
+            let previous = app.spec.fractal();
+            context
+                .io_mut()
+                .add_mouse_button_event(MouseButton::Left, false);
+            assert!(draw(context.frame(), &mut app).0);
+            let _ = context.render_legacy();
+            assert_eq!(app.spec.fractal(), previous);
+            let pending = app.pending_spec.take().unwrap();
+            assert_eq!(pending.fractal(), expected);
+            assert_eq!(pending.width(), 137);
+            assert_eq!(pending.height(), 79);
+            app.spec = pending;
+            assert!(!draw(context.frame(), &mut app).0);
+            let _ = context.render_legacy();
+        }
+    }
+
     #[test]
     fn image_clicks_use_displayed_bounds_and_ignore_holds_and_outside_clicks() {
+        let _guard = IMGUI_TEST_LOCK.lock().unwrap();
         let mut context = dear_app::imgui::Context::create();
         context
             .set_ini_filename::<std::path::PathBuf>(None)

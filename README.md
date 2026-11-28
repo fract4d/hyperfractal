@@ -8,6 +8,9 @@ Run `cargo run --release` to open the Mandelbrot image in a desktop window.
 Completed tiles appear while background workers calculate the remaining image.
 Press **R** to cancel the current calculation and restart it. The window remains
 interactive during rendering; resizing scales the image without recalculating it.
+Use the **Fractal** drop-down to choose **Mandelbrot** or **Burning Ship**. Switching
+retains the current bounds and iteration limit, cancels the old generation, and
+clears the image for the new render. Zooming and restarting retain the selection.
 Click within the image with the left mouse button to recenter on that point and
 zoom in 2x on release, or with the right button to recenter and zoom out 2x.
 Left-click and drag to draw a selection rectangle anchored at the initial click.
@@ -23,6 +26,10 @@ The application uses
 including managed font textures. A compatible GPU driver is required.
 
 The initial image is 1024 x 768, with 1000 iterations per pixel and f64 arithmetic.
+Mandelbrot starts with `z = 0` and iterates `z = z*z + c`. Burning Ship instead
+takes the absolute values of both components of `z` before squaring on each
+iteration: `z = (abs(Re(z)) + i*abs(Im(z)))^2 + c`.
+Both escape when the squared magnitude exceeds four.
 Parameters are currently set by `RenderSpec::mandelbrot()` in `src/fractal.rs`;
 configuration widgets, drag-to-pan, formula compilation, and GPU calculation are
 not implemented yet. Requested dimensions must be between 1 and 4096 on each
@@ -36,6 +43,11 @@ axis and fit the active GPU's texture limits.
   across render requests. Compilation and executable-memory ownership stay on that
   worker thread; shutdown joins workers after their final calls. Compilation errors
   use the existing logged, on-screen render-failure path, without a Rust fallback.
+  Both fractals are compiled at worker startup, so switching does not recompile
+  kernels or add a formula-selection branch inside their iteration loops.
+  Native Mandelbrot and Burning Ship have separate scalar and batch functions.
+  Evaluators are selected once per render job and invoked indirectly for each
+  batch, without passing a fractal choice into the escape calls.
 - Workers calculate private 64 x 64 RGBA tiles. A bounded, cancellation-aware
   results queue transfers ownership to the GUI; workers never modify its live
   image or access ImGui/GPU objects.
@@ -68,7 +80,7 @@ would make results dependent on thread scheduling.
 
 ## Development
 
-Run `cargo test` for fractal correctness, tile assembly, restart/cancellation,
+Run `cargo test` for both fractals' correctness, tile assembly, restart/cancellation,
 bounded updates, and shutdown tests. Run `cargo clippy --all-targets -- -D warnings`
 and `cargo fmt --check` before submitting changes.
 
@@ -91,6 +103,8 @@ four-point SIMD wrapper described below; the benchmark and viewer share the same
 batch JIT implementation. The original Rust kernels remain references for tests
 and benchmarking. User formulas are not implemented.
 Generated code runs with the process's privileges, not in a sandbox.
+The Rust, scalar JIT, and SIMD batch kernels implement both fractals; the existing
+benchmark workloads remain Mandelbrot workloads.
 
 ### Benchmark
 

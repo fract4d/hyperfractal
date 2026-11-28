@@ -54,8 +54,10 @@ fn benchmark_escape4(c: &mut Criterion) {
     let exterior = grid([2.5, -0.5], [3.5, 0.5], [128, 128]);
     let divergent = vec![[[3.0, 0.0], [0.0, 0.0], [2.0, 0.0], [-1.0, 0.0]]; 1024];
     for opt_level in ["none", "speed"] {
-        let compiled =
-            JitEscape4::new(opt_level).expect("Failed to compile escape4 JIT benchmarks");
+        let compiled = JitEscape4::new(escape::Fractal::Mandelbrot, opt_level)
+            .expect("Failed to compile escape4 JIT benchmarks");
+        let scalar = compiled.evaluator(false);
+        let simd = compiled.evaluator(true);
         let mut group = c.benchmark_group(format!("escape4/{opt_level}"));
         for (label, batches, limit) in [
             ("initial_1000", initial.as_slice(), 1000),
@@ -66,8 +68,8 @@ fn benchmark_escape4(c: &mut Criterion) {
         ] {
             for points in batches {
                 let expected = escape4(points, limit, &flag);
-                assert_eq!(compiled.call(false, points, limit, &flag), expected);
-                assert_eq!(compiled.call(true, points, limit, &flag), expected);
+                assert_eq!(scalar(points, limit, &flag), expected);
+                assert_eq!(simd(points, limit, &flag), expected);
             }
             group.throughput(Throughput::Elements((batches.len() * 4) as u64));
             group.bench_function(BenchmarkId::new("rust", label), |b| {
@@ -81,7 +83,7 @@ fn benchmark_escape4(c: &mut Criterion) {
             group.bench_function(BenchmarkId::new("scalar_jit", label), |b| {
                 b.iter(|| {
                     run(
-                        |p| compiled.call(false, p, black_box(limit), black_box(&flag)),
+                        |p| scalar(p, black_box(limit), black_box(&flag)),
                         black_box(batches),
                     )
                 });
@@ -89,7 +91,7 @@ fn benchmark_escape4(c: &mut Criterion) {
             group.bench_function(BenchmarkId::new("simd_jit", label), |b| {
                 b.iter(|| {
                     run(
-                        |p| compiled.call(true, p, black_box(limit), black_box(&flag)),
+                        |p| simd(p, black_box(limit), black_box(&flag)),
                         black_box(batches),
                     )
                 });

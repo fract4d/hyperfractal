@@ -1,5 +1,5 @@
 use std::{
-    io,
+    io::{self, Write},
     sync::{
         atomic::{AtomicU32, AtomicUsize, Ordering},
         Arc, Condvar, Mutex, MutexGuard,
@@ -75,6 +75,21 @@ impl CpuImage {
 
     pub fn accepted(&self) -> usize {
         self.accepted
+    }
+
+    pub fn write_png(&self, mut output: impl Write) -> io::Result<()> {
+        if self.accepted != self.spec.tile_count() {
+            return Err(io::Error::other("Cannot save an incomplete render"));
+        }
+        let mut encoder = png::Encoder::new(&mut output, self.spec.width(), self.spec.height());
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().map_err(io::Error::other)?;
+        writer
+            .write_image_data(&self.pixels)
+            .map_err(io::Error::other)?;
+        writer.finish().map_err(io::Error::other)?;
+        output.flush()
     }
 
     pub fn tile_pixels(&self, rect: TileRect) -> (&[u8], u32) {
@@ -324,6 +339,36 @@ impl RenderEngine {
         Ok(())
     }
 
+    pub fn render_complete(&mut self, spec: RenderSpec) -> io::Result<CpuImage> {
+        let session = self.request(spec)?;
+        let RenderMessage::Ready(mut image) = self.receive(&session)? else {
+            return Err(io::Error::other("Received pixels before image preparation"));
+        };
+        self.activate(session.id)?;
+        while image.accepted() < image.spec.tile_count() {
+            let RenderMessage::Tile(tile) = self.receive(&session)? else {
+                return Err(io::Error::other("Render image was prepared twice"));
+            };
+            if !image.accept(&tile)? {
+                return Err(io::Error::other("Received an obsolete render tile"));
+            }
+        }
+        self.poll_health()?;
+        Ok(image)
+    }
+
+    fn receive(&mut self, session: &RenderSession) -> io::Result<RenderMessage> {
+        self.poll_health()?;
+        select! {
+            recv(session.receiver) -> message => message.map_err(|_| io::Error::other("Render results disconnected")),
+            recv(self.exited) -> name => {
+                let name = name.map_err(|_| io::Error::other("Background thread notifications disconnected"))?;
+                self.stop()?;
+                Err(io::Error::other(format!("{name} terminated unexpectedly")))
+            }
+        }
+    }
+
     pub fn poll_health(&mut self) -> io::Result<()> {
         if self.stopped {
             return Ok(());
@@ -510,6 +555,62 @@ mod tests {
     }
 
     #[test]
+    fn headless_png_matches_native_pixels_for_both_fractals() {
+        let mut engine = RenderEngine::new(2, || {}).unwrap();
+        for fractal in Fractal::ALL {
+            let spec = RenderSpec::new(67, 65, [-1.0, -0.5], 3.0, 100)
+                .unwrap()
+                .with_fractal(fractal);
+            let image = engine.render_complete(spec.clone()).unwrap();
+            let mut encoded = Vec::new();
+            image.write_png(&mut encoded).unwrap();
+            let mut reader = png::Decoder::new(std::io::Cursor::new(encoded))
+                .read_info()
+                .unwrap();
+            let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+            let info = reader.next_frame(&mut pixels).unwrap();
+            assert_eq!(
+                (info.width, info.height, info.color_type, info.bit_depth),
+                (67, 65, png::ColorType::Rgba, png::BitDepth::Eight)
+            );
+            assert_eq!(info.buffer_size(), spec.byte_len());
+            let flag = AtomicU32::new(0);
+            let escape4 = fractal.escape4();
+            let mut expected = Vec::new();
+            for y in 0..spec.height() {
+                for x in 0..spec.width() {
+                    expected.extend(
+                        spec.compute_tile(TileRect::new(x, y, 1, 1), &flag, escape4)
+                            .unwrap(),
+                    );
+                }
+            }
+            assert_eq!(&pixels[..info.buffer_size()], expected);
+        }
+        engine.shutdown().unwrap();
+    }
+
+    #[test]
+    fn png_export_rejects_incomplete_images_and_reports_write_failures() {
+        let spec = RenderSpec::new(1, 1, [0.0, 0.0], 1.0, 10).unwrap();
+        let incomplete = CpuImage::new(1, Arc::new(spec.clone()));
+        assert!(incomplete.write_png(Vec::new()).is_err());
+        let mut engine = RenderEngine::new(1, || {}).unwrap();
+        let image = engine.render_complete(spec).unwrap();
+        struct FailingWriter;
+        impl Write for FailingWriter {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                Err(io::Error::other("test write failure"))
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        assert!(image.write_png(FailingWriter).is_err());
+        engine.shutdown().unwrap();
+    }
+
+    #[test]
     fn odd_sized_tiled_output_matches_sequential_reference() {
         let mut engine = RenderEngine::new(3, || {}).unwrap();
         for fractal in crate::escape::Fractal::ALL {
@@ -684,6 +785,27 @@ mod tests {
         let start = Instant::now();
         engine.shutdown().unwrap();
         assert!(start.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn blocking_receive_wakes_on_background_failure() {
+        let mut engine = RenderEngine::new(1, || {}).unwrap();
+        let (sender, receiver) = bounded(1);
+        engine.exited = receiver;
+        let (_results, receiver) = bounded(1);
+        let session = RenderSession { id: 1, receiver };
+        let failing = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(10));
+            sender.send("failed-worker".to_owned()).unwrap();
+        });
+        let error = engine
+            .receive(&session)
+            .err()
+            .expect("Expected worker failure");
+        assert!(error.to_string().contains("failed-worker"));
+        assert!(engine.stopped);
+        failing.join().unwrap();
+        engine.shutdown().unwrap();
     }
 
     #[test]

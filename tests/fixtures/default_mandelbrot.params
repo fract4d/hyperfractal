@@ -1,0 +1,9 @@
+{
+  "x": -0.5,
+  "y": 0.0,
+  "width": 3.5,
+  "xsize": 128,
+  "ysize": 96,
+  "function": "mandelbrot",
+  "iterations": 1000
+}

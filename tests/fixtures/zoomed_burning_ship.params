@@ -1,0 +1,9 @@
+{
+  "x": -1.76,
+  "y": -0.03,
+  "width": 0.08,
+  "xsize": 128,
+  "ysize": 96,
+  "function": "burning_ship",
+  "iterations": 1000
+}

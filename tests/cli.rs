@@ -1,0 +1,193 @@
+use std::{
+    fs::{self, File},
+    path::{Path, PathBuf},
+    process::{Command, Output},
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+struct Files {
+    params: PathBuf,
+    png: PathBuf,
+}
+
+impl Files {
+    fn new() -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let stem = format!(
+            "hyperfractal-cli-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        );
+        let params = std::env::temp_dir().join(stem).with_extension("params");
+        let png = params.with_extension("png");
+        Self { params, png }
+    }
+
+    fn command(&self) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_hyperfractal"));
+        command.arg(&self.params).arg("--render").arg(&self.png);
+        command
+    }
+}
+
+impl Drop for Files {
+    fn drop(&mut self) {
+        for path in [&self.params, &self.png] {
+            if let Err(error) = fs::remove_file(path) {
+                if error.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("Cannot clean up {}: {error}", path.display());
+                }
+            }
+        }
+    }
+}
+
+fn assert_failure(output: Output, message: &str) {
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains(message), "{stderr}");
+}
+
+fn read_png(path: &Path) -> (png::OutputInfo, Vec<u8>) {
+    let mut reader = png::Decoder::new(std::io::BufReader::new(File::open(path).unwrap()))
+        .read_info()
+        .unwrap();
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut pixels).unwrap();
+    pixels.truncate(info.buffer_size());
+    (info, pixels)
+}
+
+fn assert_image_fixture(name: &str) {
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join(name);
+    let files = Files::new();
+    let output = Command::new(env!("CARGO_BIN_EXE_hyperfractal"))
+        .arg(fixture.with_extension("params"))
+        .arg("--render")
+        .arg(&files.png)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{name}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let (expected_info, expected) = read_png(&fixture.with_extension("png"));
+    let (actual_info, actual) = read_png(&files.png);
+    assert_eq!(
+        (
+            actual_info.width,
+            actual_info.height,
+            actual_info.color_type,
+            actual_info.bit_depth
+        ),
+        (
+            expected_info.width,
+            expected_info.height,
+            expected_info.color_type,
+            expected_info.bit_depth
+        ),
+        "{name}: image format changed"
+    );
+    assert_eq!(
+        (expected_info.color_type, expected_info.bit_depth),
+        (png::ColorType::Rgba, png::BitDepth::Eight)
+    );
+    assert_eq!(
+        actual.len(),
+        expected.len(),
+        "{name}: pixel buffer size changed"
+    );
+    if let Some(index) = actual
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(expected.as_chunks::<4>().0.iter())
+        .position(|(actual, expected)| actual != expected)
+    {
+        let start = index * 4;
+        assert_eq!(
+            &actual[start..start + 4],
+            &expected[start..start + 4],
+            "{name}: first differing pixel at ({}, {})",
+            index % actual_info.width as usize,
+            index / actual_info.width as usize
+        );
+    }
+}
+
+#[test]
+fn default_mandelbrot_matches_checked_in_png() {
+    assert_image_fixture("default_mandelbrot");
+}
+
+#[test]
+fn zoomed_burning_ship_matches_checked_in_png() {
+    assert_image_fixture("zoomed_burning_ship");
+}
+
+#[test]
+fn executable_renders_both_functions_and_exits_with_a_complete_png() {
+    let files = Files::new();
+    for (function, expected) in [
+        ("mandelbrot", [27, 15, 119, 255]),
+        ("burning_ship", [0, 0, 0, 255]),
+    ] {
+        fs::write(&files.params, format!(r#"{{"x":-1,"y":-1,"width":1,"xsize":1,"ysize":1,"function":"{function}","iterations":100}}"#)).unwrap();
+        fs::write(&files.png, b"previous output").unwrap();
+        let output = files.command().output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(String::from_utf8_lossy(&output.stdout).contains("Saved"));
+        let (info, pixels) = read_png(&files.png);
+        assert_eq!((info.width, info.height), (1, 1));
+        assert_eq!(pixels, expected);
+    }
+}
+
+#[test]
+fn executable_reports_argument_parameter_and_output_failures() {
+    let files = Files::new();
+    assert_failure(
+        Command::new(env!("CARGO_BIN_EXE_hyperfractal"))
+            .arg("--render")
+            .output()
+            .unwrap(),
+        "--render needs",
+    );
+    assert_failure(files.command().output().unwrap(), "Cannot read");
+    assert!(!files.png.exists());
+    fs::write(&files.params, b"{").unwrap();
+    assert_failure(files.command().output().unwrap(), "Invalid parameters");
+    fs::write(
+        &files.params,
+        r#"{"x":0,"y":0,"width":1,"xsize":1,"ysize":1,"function":"unknown"}"#,
+    )
+    .unwrap();
+    assert_failure(files.command().output().unwrap(), "unknown variant");
+    fs::write(
+        &files.params,
+        r#"{"x":0,"y":0,"width":1,"xsize":0,"ysize":1,"function":"mandelbrot"}"#,
+    )
+    .unwrap();
+    assert_failure(files.command().output().unwrap(), "Image dimensions");
+    assert!(!files.png.exists());
+    fs::write(
+        &files.params,
+        r#"{"x":0,"y":0,"width":1,"xsize":1,"ysize":1,"function":"mandelbrot"}"#,
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_hyperfractal"))
+        .arg(&files.params)
+        .arg("--render")
+        .arg(files.params.join("image.png"))
+        .output()
+        .unwrap();
+    assert_failure(output, "Cannot save");
+}

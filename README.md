@@ -1,10 +1,45 @@
 # hyperfractal
-An incremental CPU Mandelbrot viewer. Configurable fractal exploration is under
-development.
+An incremental CPU Mandelbrot and Burning Ship viewer with headless PNG rendering.
 
 ## Running
 
 Run `cargo run --release` to open the Mandelbrot image in a desktop window.
+Pass a JSON parameter file to choose the initial view:
+
+```text
+hyperfractal foo.params
+hyperfractal foo.params --render foo.png
+cargo run --release -- foo.params --render foo.png
+```
+
+`--render` renders with the same CPU JIT kernels and palette, saves a complete RGBA
+PNG, and exits without opening a window or requiring a GPU. Without a parameter
+file, it renders the default Mandelbrot view. Existing output files are overwritten.
+Invalid arguments, files, parameters, rendering failures, and write failures are
+reported on stderr with a nonzero exit status. Use `--help` for command usage.
+
+Example `foo.params`:
+
+```json
+{
+  "x": -0.5,
+  "y": 0.0,
+  "width": 3.5,
+  "xsize": 1024,
+  "ysize": 768,
+  "function": "mandelbrot",
+  "iterations": 1000
+}
+```
+
+`x` and `y` specify the center in fractal coordinates; `width` is the horizontal
+view span, not a pixel count. `xsize` and `ysize` are image dimensions in pixels;
+the vertical span follows their aspect ratio. `function` is `mandelbrot` or
+`burning_ship` (the display names `Mandelbrot` and `Burning Ship` also work).
+All fields except `iterations` are required; it defaults to 1000.
+Unknown fields/functions are rejected. Dimensions must be 1 through 4096, view
+bounds finite, width positive, and iterations a positive integer.
+
 Completed tiles appear while background workers calculate the remaining image.
 Press **R** to cancel the current calculation and restart it. The window remains
 interactive during rendering; resizing scales the image without recalculating it.
@@ -23,15 +58,15 @@ view active.
 
 The application uses
 `dear-app` to manage winit window/input handling and WGPU 30 rendering,
-including managed font textures. A compatible GPU driver is required.
+including managed font textures. A compatible GPU driver is required for the viewer.
 
 The initial image is 1024 x 768, with 1000 iterations per pixel and f64 arithmetic.
 Mandelbrot starts with `z = 0` and iterates `z = z*z + c`. Burning Ship instead
 takes the absolute values of both components of `z` before squaring on each
 iteration: `z = (abs(Re(z)) + i*abs(Im(z)))^2 + c`.
 Both escape when the squared magnitude exceeds four.
-Parameters are currently set by `RenderSpec::mandelbrot()` in `src/fractal.rs`;
-configuration widgets, drag-to-pan, formula compilation, and GPU calculation are
+Default parameters are set by `RenderSpec::mandelbrot()` in `src/fractal.rs`;
+additional configuration widgets, drag-to-pan, formula compilation, and GPU calculation are
 not implemented yet. Requested dimensions must be between 1 and 4096 on each
 axis and fit the active GPU's texture limits.
 
@@ -80,9 +115,26 @@ would make results dependent on thread scheduling.
 
 ## Development
 
-Run `cargo test` for both fractals' correctness, tile assembly, restart/cancellation,
-bounded updates, and shutdown tests. Run `cargo clippy --all-targets -- -D warnings`
+Run `cargo test` for parameter parsing, PNG output, both fractals' correctness,
+tile assembly, restart/cancellation, bounded updates, and shutdown tests.
+Run `cargo clippy --all-targets -- -D warnings`
 and `cargo fmt --check` before submitting changes.
+
+### Image regression fixtures
+
+`tests/fixtures` contains paired JSON parameters and reference PNGs for the default
+Mandelbrot view and a zoomed Burning Ship view, both at 128 x 96 with 1000 iterations.
+Run `cargo test --test cli matches_checked_in_png` to regenerate them into temporary
+files and compare dimensions, format, and every decoded RGBA pixel exactly.
+PNG compression and metadata differences do not affect the comparison. Failures
+report the first differing pixel's coordinates and RGBA values.
+
+Only update reference images after reviewing an intentional rendering change:
+
+```text
+cargo run --release -- tests\fixtures\default_mandelbrot.params --render tests\fixtures\default_mandelbrot.png
+cargo run --release -- tests\fixtures\zoomed_burning_ship.params --render tests\fixtures\zoomed_burning_ship.png
+```
 
 ## Cranelift JIT
 

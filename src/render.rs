@@ -9,7 +9,10 @@ use std::{
 
 use crossbeam_channel::{bounded, select, Receiver, Sender, TryRecvError};
 
-use crate::fractal::{RenderSpec, TileRect};
+use crate::{
+    fractal::{RenderSpec, TileRect},
+    jit::JitEscape,
+};
 
 pub type RenderId = u64;
 type Wake = Arc<dyn Fn() + Send + Sync>;
@@ -436,6 +439,7 @@ fn coordinate(shared: &Shared, wake: &Wake) -> io::Result<()> {
 }
 
 fn compute(shared: &Shared, wake: &Wake) -> io::Result<()> {
+    let kernel = JitEscape::new(false).map_err(io::Error::other)?;
     let mut last_id = 0;
     loop {
         let job = {
@@ -458,7 +462,12 @@ fn compute(shared: &Shared, wake: &Wake) -> io::Result<()> {
             let Some(rect) = job.spec.tile(index) else {
                 break;
             };
-            let Some(pixels) = job.spec.compute_tile(rect, &job.cancel_flag) else {
+            let Some(pixels) =
+                job.spec
+                    .compute_tile(rect, &job.cancel_flag, |real, imaginary, limit, flag| {
+                        kernel.call(real, imaginary, limit, flag)
+                    })
+            else {
                 break;
             };
             if !job.publish(
@@ -479,6 +488,7 @@ fn compute(shared: &Shared, wake: &Wake) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::escape::escape;
     use std::time::{Duration, Instant};
 
     fn ready(engine: &RenderEngine, session: &RenderSession) -> CpuImage {
@@ -516,7 +526,7 @@ mod tests {
         for y in 0..spec.height() {
             for x in 0..spec.width() {
                 let rect = TileRect::new(x, y, 1, 1);
-                let expected = spec.compute_tile(rect, &cancel_flag).unwrap();
+                let expected = spec.compute_tile(rect, &cancel_flag, escape).unwrap();
                 let start = ((y * spec.width() + x) * 4) as usize;
                 assert_eq!(&image.pixels[start..start + 4], expected);
             }

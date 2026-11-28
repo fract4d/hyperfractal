@@ -4,10 +4,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[path = "jit_escape.rs"]
+#[path = "..\\src\\escape.rs"]
+mod escape;
+#[path = "..\\src\\jit.rs"]
 mod jit;
 
-fn measure<F: Fn(f64, f64, u32, &AtomicU32) -> i64>(
+fn measure<F: Fn(f64, f64, u32, &AtomicU32) -> escape::Orbit>(
     function: &F,
     points: &[[f64; 2]],
     limit: u32,
@@ -20,12 +22,17 @@ fn measure<F: Fn(f64, f64, u32, &AtomicU32) -> i64>(
     let mut checksum = 0i64;
     for _ in 0..repeats {
         for &[real, imaginary] in points {
-            checksum = checksum.wrapping_add(function(
+            let result = function(
                 black_box(real),
                 black_box(imaginary),
                 black_box(limit),
                 cancelled,
-            ));
+            );
+            checksum = checksum.wrapping_add(match result {
+                escape::Orbit::Interior => 0,
+                escape::Orbit::Escaped(iteration) => i64::from(iteration),
+                escape::Orbit::Cancelled => -1,
+            });
         }
     }
     black_box(checksum);
@@ -46,19 +53,14 @@ fn grid(first: [f64; 2], last: [f64; 2], size: [u32; 2]) -> Vec<[f64; 2]> {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let compiled = jit::JitEscape::new()?;
+    let compiled = jit::JitEscape::new(true)?;
     let cancelled = AtomicU32::new(0);
     let native =
-        |real, imaginary, limit, flag: &AtomicU32| jit::native_escape(real, imaginary, limit, flag);
-    let pointer = black_box(jit::native_escape as fn(f64, f64, u32, &AtomicU32) -> i64);
+        |real, imaginary, limit, flag: &AtomicU32| escape::escape(real, imaginary, limit, flag);
+    let pointer = black_box(escape::escape as fn(f64, f64, u32, &AtomicU32) -> escape::Orbit);
     let indirect = |real, imaginary, limit, flag: &AtomicU32| pointer(real, imaginary, limit, flag);
     let generated =
         |real, imaginary, limit, flag: &AtomicU32| compiled.call(real, imaginary, limit, flag);
-
-    for (real, imaginary, limit, expected) in jit::CASES {
-        assert_eq!(native(real, imaginary, limit, &cancelled), expected);
-        assert_eq!(generated(real, imaginary, limit, &cancelled), expected);
-    }
 
     let initial = grid([-2.25, 1.3125], [1.25, -1.3125], [1024, 768]);
     let interior = grid([-0.2, -0.2], [0.2, 0.2], [64, 64]);

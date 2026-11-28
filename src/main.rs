@@ -1,6 +1,7 @@
 mod app;
 mod escape;
 mod fractal;
+mod jit;
 mod render;
 
 use dear_app::{run, AppConfig, RedrawMode, RunError};

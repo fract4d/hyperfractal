@@ -32,6 +32,10 @@ axis and fit the active GPU's texture limits.
 
 - A persistent worker pool uses one fewer logical CPU than available (at least
   one worker). A coordinator prepares image storage off the GUI thread.
+- Each worker compiles a Cranelift Mandelbrot kernel once at startup and reuses it
+  across render requests. Compilation and executable-memory ownership stay on that
+  worker thread; shutdown joins workers after their final calls. Compilation errors
+  use the existing logged, on-screen render-failure path, without a Rust fallback.
 - Workers calculate private 64 x 64 RGBA tiles. A bounded, cancellation-aware
   results queue transfers ownership to the GUI; workers never modify its live
   image or access ImGui/GPU objects.
@@ -64,7 +68,7 @@ Run `cargo test` for fractal correctness, tile assembly, restart/cancellation,
 bounded updates, and shutdown tests. Run `cargo clippy --all-targets -- -D warnings`
 and `cargo fmt --check` before submitting changes.
 
-## Cranelift JIT experiment
+## Cranelift JIT
 
 Run `cargo run --example jit_escape` to build the Mandelbrot escape loop from
 inline Cranelift IR, compile it to native machine code in memory, and call it.
@@ -78,8 +82,9 @@ iteration, and -1 means cancelled. The pointer addresses an `AtomicU32` flag.
 Both kernels poll cancellation every 64 iterations; Rust uses relaxed atomic loads
 and Cranelift uses its sequentially consistent `atomic_load` instruction.
 The owning JIT module and borrowed atomic flag stay alive throughout each call.
-Cranelift is a development-only dependency; this standalone experiment does not
-replace the GUI's Rust kernel and does not yet implement user formulas.
+The safe Rust wrapper returns `Orbit` variants for image coloring and cancellation.
+The GUI and examples use the same JIT implementation; the original Rust kernel
+remains a reference for tests and benchmarking. User formulas are not implemented.
 Generated code runs with the process's privileges, not in a sandbox.
 
 ### Benchmark

@@ -9,6 +9,7 @@ pub(crate) enum Orbit {
 }
 
 #[inline]
+#[allow(dead_code)] // Retained as the native reference for examples and tests.
 pub(crate) fn escape(real: f64, imaginary: f64, limit: u32, cancelled: &AtomicU32) -> Orbit {
     let (mut zr, mut zi) = (0.0, 0.0);
     for iteration in 0..limit {

@@ -3,7 +3,7 @@ use std::{
     sync::atomic::{AtomicU32, Ordering},
 };
 
-use crate::escape::{escape, Orbit};
+use crate::escape::Orbit;
 
 pub const MAX_DIMENSION: u32 = 4096;
 pub const TILE_SIDE: u32 = 64;
@@ -184,7 +184,12 @@ impl RenderSpec {
         ]
     }
 
-    pub fn compute_tile(&self, rect: TileRect, cancelled: &AtomicU32) -> Option<Vec<u8>> {
+    pub(crate) fn compute_tile(
+        &self,
+        rect: TileRect,
+        cancelled: &AtomicU32,
+        escape: impl Fn(f64, f64, u32, &AtomicU32) -> Orbit,
+    ) -> Option<Vec<u8>> {
         assert!(
             rect.right() <= self.width && rect.bottom() <= self.height,
             "Tile rectangle exceeds image bounds"
@@ -219,6 +224,7 @@ impl RenderSpec {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::escape::escape;
 
     #[test]
     fn pixel_centers_preserve_aspect_and_imaginary_axis_orientation() {
@@ -303,9 +309,12 @@ mod tests {
     fn compute_tile_rejects_rectangles_outside_its_image() {
         let spec = RenderSpec::new(1, 1, [0.0, 0.0], 1.0, 10).unwrap();
         for rect in [TileRect::new(1, 0, 1, 1), TileRect::new(0, 1, 1, 1)] {
-            assert!(
-                std::panic::catch_unwind(|| spec.compute_tile(rect, &AtomicU32::new(0))).is_err()
-            );
+            assert!(std::panic::catch_unwind(|| spec.compute_tile(
+                rect,
+                &AtomicU32::new(0),
+                escape
+            ))
+            .is_err());
         }
     }
 }

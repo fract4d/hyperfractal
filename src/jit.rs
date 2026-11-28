@@ -3,7 +3,7 @@ use cranelift::{
     prelude::*,
 };
 use cranelift_jit::{JITBuilder, JITModule};
-use cranelift_module::{default_libcall_names, Linkage, Module, ModuleError};
+use cranelift_module::{default_libcall_names, FuncId, Linkage, Module, ModuleError};
 use std::sync::atomic::AtomicU32;
 
 use crate::escape::Orbit;
@@ -20,6 +20,21 @@ pub(crate) struct JitEscape {
 impl JitEscape {
     pub(crate) fn new(print_ir: bool) -> Result<Self, Box<ModuleError>> {
         let mut module = JITModule::new(JITBuilder::new(default_libcall_names())?);
+        let id = Self::define(&mut module, print_ir)?;
+        module.finalize_definitions()?;
+        let code = module.get_finalized_function(id);
+        // SAFETY: The host C ABI and F64/F64/I32/pointer -> I64 signature match EscapeFn.
+        let function = unsafe { std::mem::transmute::<*const u8, EscapeFn>(code) };
+        Ok(Self {
+            module: Some(module),
+            function,
+        })
+    }
+
+    pub(crate) fn define(
+        module: &mut JITModule,
+        print_ir: bool,
+    ) -> Result<FuncId, Box<ModuleError>> {
         let mut context = module.make_context();
         context.func.signature = module.make_signature();
         context.func.signature.params.extend([
@@ -131,14 +146,7 @@ impl JitEscape {
             );
         }
         module.define_function(id, &mut context)?;
-        module.finalize_definitions()?;
-        let code = module.get_finalized_function(id);
-        // SAFETY: The host C ABI and F64/F64/I32/pointer -> I64 signature match EscapeFn.
-        let function = unsafe { std::mem::transmute::<*const u8, EscapeFn>(code) };
-        Ok(Self {
-            module: Some(module),
-            function,
-        })
+        Ok(id)
     }
 
     pub(crate) fn call(

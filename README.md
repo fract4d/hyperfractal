@@ -98,6 +98,30 @@ overhead from kernel execution. Compilation, point allocation, GPU work, and
 multi-threaded rendering are excluded. Cranelift uses its default optimization
 settings, printed alongside the IR. Use release mode for meaningful comparisons.
 
+### Four-point SIMD experiment
+
+Run `cargo run --release --example escape4_benchmark` to compare `escape4` in
+plain Rust, four sequential scalar Cranelift calls inside one native batch call,
+and two `F64X2` vectors processing all four pixels in lockstep. The scalar batch
+reuses the viewer's scalar IR generator. The viewer itself is unchanged.
+
+Each implementation takes four `[real, imaginary]` points, an iteration limit,
+and the same atomic cancellation flag, and returns `Option<[u32; 4]>`. Counts are
+one-based; zero means no escape within the limit. Cancellation discards the whole
+batch (`None`); a zero limit still returns four zero counts. SIMD lane masks retain
+each pixel's first escape iteration while other lanes continue. Cancellation is
+polled every 64 iterations; concurrently cancelled runs can stop at different
+points because scalar and SIMD execution orders differ.
+
+The benchmark checks every batch against Rust before timing, rotates three
+implementations over nine samples, and reports medians and ranges at Cranelift
+optimization levels `none` and `speed`. Inputs normally group four neighboring
+horizontal pixels; an additional mixed interior/exterior workload demonstrates
+lane divergence. Compilation, input allocation, GPU work, and worker scheduling
+are excluded. There are no performance pass/fail thresholds.
+Run `cargo test --example escape4_benchmark` for mixed-lane, iteration-boundary,
+nonfinite-input, grid/permutation, and cross-thread cancellation regression tests.
+
 # Desired features
 - can use GPU
 - support Windows, Linux

@@ -68,6 +68,6 @@ fn execute() -> Result<(), Box<dyn std::error::Error>> {
         ..Default::default()
     };
 
-    run(config, FractalApp::new(spec))?;
+    run(config, FractalApp::new(spec, options.debug))?;
     Ok(())
 }

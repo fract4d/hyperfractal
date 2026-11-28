@@ -114,6 +114,7 @@ impl ImageInteraction {
 /// Persistent GUI state coordinating background computation and incremental image display.
 pub struct FractalApp {
     spec: RenderSpec,
+    debug: bool,
     // Defer view changes so the current frame can still draw its registered texture.
     pending_spec: Option<RenderSpec>,
     navigation_error: Option<io::Error>,
@@ -135,9 +136,10 @@ pub struct FractalApp {
 
 // Manages render requests, texture uploads, and render failure state.
 impl FractalApp {
-    pub fn new(spec: RenderSpec) -> Self {
+    pub fn new(spec: RenderSpec, debug: bool) -> Self {
         Self {
             spec,
+            debug,
             pending_spec: None,
             navigation_error: None,
             interaction: ImageInteraction::default(),
@@ -376,11 +378,13 @@ impl FractalApp {
                             && self.completed_after.is_none()
                         {
                             self.completed_after = Some(self.started.elapsed());
-                            eprintln!(
-                                "Render {} complete in {:.3}s",
-                                image.id,
-                                self.started.elapsed().as_secs_f64()
-                            );
+                            if self.debug {
+                                eprintln!(
+                                    "Render {} complete in {:.3}s",
+                                    image.id,
+                                    self.started.elapsed().as_secs_f64()
+                                );
+                            }
                         }
                     }
                 }
@@ -644,7 +648,10 @@ mod tests {
             .try_claim_legacy_renderer()
             .unwrap()
             .build();
-        let mut app = FractalApp::new(RenderSpec::new(137, 79, [-1.5, -0.5], 1.25, 200).unwrap());
+        let mut app = FractalApp::new(
+            RenderSpec::new(137, 79, [-1.5, -0.5], 1.25, 200).unwrap(),
+            false,
+        );
         let padding = context.style().window_padding()[1];
         fn draw(ui: &Ui, app: &mut FractalApp) -> (bool, [f32; 2], [f32; 2], f32, f32) {
             let mut changed = false;

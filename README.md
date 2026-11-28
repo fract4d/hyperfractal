@@ -17,6 +17,8 @@ PNG, and exits without opening a window or requiring a GPU. Without a parameter
 file, it renders the default Mandelbrot view. Existing output files are overwritten.
 Invalid arguments, files, parameters, rendering failures, and write failures are
 reported on stderr with a nonzero exit status. Use `--help` for command usage.
+Viewer render-completion timing messages are silent by default; add `--debug`
+to enable them. Errors are always reported, and the PNG save confirmation is unchanged.
 
 Example `foo.params`:
 

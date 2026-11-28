@@ -4,14 +4,16 @@ use serde::Deserialize;
 
 use crate::{escape::Fractal, fractal::RenderSpec};
 
-pub const USAGE: &str = "Usage: hyperfractal [FILE.params] [--render FILE.png]\n\
-    Without --render, open the interactive viewer. With --render, save a PNG and exit.";
+pub const USAGE: &str = "Usage: hyperfractal [FILE.params] [--render FILE.png] [--debug]\n\
+    Without --render, open the interactive viewer. With --render, save a PNG and exit.\n\
+    --debug enables render-completion timing messages in the viewer.";
 
 #[derive(Default, Debug)]
 pub struct Options {
     pub params: Option<PathBuf>,
     pub render: Option<PathBuf>,
     pub help: bool,
+    pub debug: bool,
 }
 
 impl Options {
@@ -23,6 +25,7 @@ impl Options {
             match arg.to_str().filter(|_| !positional_only) {
                 Some("--") => positional_only = true,
                 Some("--help" | "-h") => options.help = true,
+                Some("--debug") => options.debug = true,
                 Some("--render") => {
                     if options.render.is_some() {
                         return Err(argument_error("--render was specified more than once"));
@@ -154,6 +157,20 @@ mod tests {
         ] {
             assert!(parse(&args).is_err(), "{args:?}");
         }
+    }
+
+    #[test]
+    fn debug_is_opt_in_and_combines_with_parameter_and_render_arguments() {
+        assert!(!parse(&[]).unwrap().debug);
+        for args in [
+            vec!["--debug"],
+            vec!["--debug", "foo.params"],
+            vec!["foo.params", "--debug"],
+            vec!["foo.params", "--render", "foo.png", "--debug"],
+        ] {
+            assert!(parse(&args).unwrap().debug, "{args:?}");
+        }
+        assert!(parse(&["--render", "--debug"]).is_err());
     }
 
     #[test]

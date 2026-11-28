@@ -1,0 +1,149 @@
+{
+  "categories": {
+    "builtins": 110,
+    "control_flow": 46,
+    "execution": 35,
+    "names_types": 103,
+    "parameters": 47,
+    "preprocessing": 24,
+    "syntax": 72
+  },
+  "diagnostic_entries": [
+    {
+      "diagnostics": [
+        "Unknown function plot on line 1057"
+      ],
+      "id": "experiments.cfrm::OrbitTrace",
+      "stage": "analyze"
+    }
+  ],
+  "entries_with_warnings": 487,
+  "features": {
+    "arraylookup": {
+      "c_generated_entries": 2,
+      "native_verified_entries": 0,
+      "parsed_entries": 2
+    },
+    "assign": {
+      "c_generated_entries": 532,
+      "native_verified_entries": 0,
+      "parsed_entries": 532
+    },
+    "binop": {
+      "c_generated_entries": 529,
+      "native_verified_entries": 0,
+      "parsed_entries": 529
+    },
+    "const": {
+      "c_generated_entries": 528,
+      "native_verified_entries": 0,
+      "parsed_entries": 528
+    },
+    "decl": {
+      "c_generated_entries": 77,
+      "native_verified_entries": 0,
+      "parsed_entries": 77
+    },
+    "declarray": {
+      "c_generated_entries": 2,
+      "native_verified_entries": 0,
+      "parsed_entries": 2
+    },
+    "empty": {
+      "c_generated_entries": 50,
+      "native_verified_entries": 0,
+      "parsed_entries": 50
+    },
+    "formula": {
+      "c_generated_entries": 532,
+      "native_verified_entries": 0,
+      "parsed_entries": 533
+    },
+    "func": {
+      "c_generated_entries": 59,
+      "native_verified_entries": 0,
+      "parsed_entries": 59
+    },
+    "funcall": {
+      "c_generated_entries": 473,
+      "native_verified_entries": 0,
+      "parsed_entries": 474
+    },
+    "heading": {
+      "c_generated_entries": 3,
+      "native_verified_entries": 0,
+      "parsed_entries": 3
+    },
+    "id": {
+      "c_generated_entries": 532,
+      "native_verified_entries": 0,
+      "parsed_entries": 533
+    },
+    "if": {
+      "c_generated_entries": 60,
+      "native_verified_entries": 0,
+      "parsed_entries": 60
+    },
+    "param": {
+      "c_generated_entries": 169,
+      "native_verified_entries": 0,
+      "parsed_entries": 169
+    },
+    "set": {
+      "c_generated_entries": 171,
+      "native_verified_entries": 0,
+      "parsed_entries": 171
+    },
+    "setlist": {
+      "c_generated_entries": 175,
+      "native_verified_entries": 0,
+      "parsed_entries": 175
+    },
+    "stmlist": {
+      "c_generated_entries": 532,
+      "native_verified_entries": 0,
+      "parsed_entries": 533
+    },
+    "string": {
+      "c_generated_entries": 40,
+      "native_verified_entries": 0,
+      "parsed_entries": 40
+    },
+    "unop": {
+      "c_generated_entries": 456,
+      "native_verified_entries": 0,
+      "parsed_entries": 456
+    },
+    "while": {
+      "c_generated_entries": 3,
+      "native_verified_entries": 0,
+      "parsed_entries": 3
+    }
+  },
+  "formula_entries": 533,
+  "formula_files": 14,
+  "known_legacy_gaps": [
+    {
+      "case": "test_fractparser.py::ParserTest.testRepeat::840:0",
+      "gap": "repeat_until_analysis"
+    }
+  ],
+  "native_execution": "not_verified",
+  "rust_backend": "not_implemented",
+  "stages": {
+    "analyze": {
+      "diagnostic": 1,
+      "success": 532
+    },
+    "generate_c": {
+      "not_run": 1,
+      "success": 532
+    },
+    "parse": {
+      "success": 533
+    }
+  },
+  "test_inputs": 264,
+  "test_methods": 255,
+  "unextracted_inputs": 3
+}

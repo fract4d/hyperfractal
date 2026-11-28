@@ -1,0 +1,2079 @@
+{
+  "implicit_conversions": [
+    {
+      "from": "bool",
+      "to": "bool"
+    },
+    {
+      "from": "bool",
+      "to": "int"
+    },
+    {
+      "from": "bool",
+      "to": "float"
+    },
+    {
+      "from": "bool",
+      "to": "complex"
+    },
+    {
+      "from": "bool",
+      "to": "hyper"
+    },
+    {
+      "from": "int",
+      "to": "bool"
+    },
+    {
+      "from": "int",
+      "to": "int"
+    },
+    {
+      "from": "int",
+      "to": "float"
+    },
+    {
+      "from": "int",
+      "to": "complex"
+    },
+    {
+      "from": "int",
+      "to": "hyper"
+    },
+    {
+      "from": "float",
+      "to": "bool"
+    },
+    {
+      "from": "float",
+      "to": "float"
+    },
+    {
+      "from": "float",
+      "to": "complex"
+    },
+    {
+      "from": "float",
+      "to": "hyper"
+    },
+    {
+      "from": "complex",
+      "to": "bool"
+    },
+    {
+      "from": "complex",
+      "to": "complex"
+    },
+    {
+      "from": "complex",
+      "to": "hyper"
+    },
+    {
+      "from": "color",
+      "to": "color"
+    },
+    {
+      "from": "string",
+      "to": "string"
+    },
+    {
+      "from": "hyper",
+      "to": "bool"
+    },
+    {
+      "from": "hyper",
+      "to": "hyper"
+    },
+    {
+      "from": "grad",
+      "to": "grad"
+    },
+    {
+      "from": "image",
+      "to": "image"
+    },
+    {
+      "from": "array",
+      "to": "array"
+    },
+    {
+      "from": "array",
+      "to": "int array"
+    },
+    {
+      "from": "array",
+      "to": "float array"
+    },
+    {
+      "from": "array",
+      "to": "complex array"
+    },
+    {
+      "from": "int array",
+      "to": "int array"
+    },
+    {
+      "from": "float array",
+      "to": "float array"
+    },
+    {
+      "from": "complex array",
+      "to": "complex array"
+    }
+  ],
+  "overload_resolution": "first_compatible_signature",
+  "overloads": [
+    {
+      "name": "!=",
+      "overloads": [
+        {
+          "arguments": [
+            "int",
+            "int"
+          ],
+          "return_type": "bool"
+        },
+        {
+          "arguments": [
+            "float",
+            "float"
+          ],
+          "return_type": "bool"
+        },
+        {
+          "arguments": [
+            "complex",
+            "complex"
+          ],
+          "return_type": "bool"
+        },
+        {
+          "arguments": [
+            "bool",
+            "bool"
+          ],
+          "return_type": "bool"
+        }
+      ]
+    },
+    {
+      "name": "%",
+      "overloads": [
+        {
+          "arguments": [
+            "int",
+            "int"
+          ],
+          "return_type": "int"
+        },
+        {
+          "arguments": [
+            "float",
+            "float"
+          ],
+          "return_type": "float"
+        }
+      ]
+    },
+    {
+      "name": "&&",
+      "overloads": [
+        {
+          "arguments": [
+            "bool",
+            "bool"
+          ],
+          "return_type": "bool"
+        }
+      ]
+    },
+    {
+      "name": "*",
+      "overloads": [
+        {
+          "arguments": [
+            "int",
+            "int"
+          ],
+          "return_type": "int"
+        },
+        {
+          "arguments": [
+            "float",
+            "float"
+          ],
+          "return_type": "float"
+        },
+        {
+          "arguments": [
+            "complex",
+            "complex"
+          ],
+          "return_type": "complex"
+        },
+        {
+          "arguments": [
+            "hyper",
+            "hyper"
+          ],
+          "return_type": "hyper"
+        },
+        {
+          "arguments": [
+            "hyper",
+            "float"
+          ],
+          "return_type": "hyper"
+        },
+        {
+          "arguments": [
+            "color",
+            "float"
+          ],
+          "return_type": "color"
+        }
+      ]
+    },
+    {
+      "name": "+",
+      "overloads": [
+        {
+          "arguments": [
+            "int",
+            "int"
+          ],
+          "return_type": "int"
+        },
+        {
+          "arguments": [
+            "float",
+            "float"
+          ],
+          "return_type": "float"
+        },
+        {
+          "arguments": [
+            "complex",
+            "complex"
+          ],
+          "return_type": "complex"
+        },
+        {
+          "arguments": [
+            "hyper",
+            "hyper"
+          ],
+          "return_type": "hyper"
+        },
+        {
+          "arguments": [
+            "color",
+            "color"
+          ],
+          "return_type": "color"
+        }
+      ]
+    },
+    {
+      "name": "-",
+      "overloads": [
+        {
+          "arguments": [
+            "int",
+            "int"
+          ],
+          "return_type": "int"
+        },
+        {
+          "arguments": [
+            "float",
+            "float"
+          ],
+          "return_type": "float"
+        },
+        {
+          "arguments": [
+            "complex",
+            "complex"
+          ],
+          "return_type": "complex"
+        },
+        {
+          "arguments": [
+            "hyper",
+            "hyper"
+          ],
+          "return_type": "hyper"
+        },
+        {
+          "arguments": [
+            "color",
+            "color"
+          ],
+          "return_type": "color"
+        }
+      ]
+    },
+    {
+      "name": "/",
+      "overloads": [
+        {
+          "arguments": [
+            "float",
+            "float"
+          ],
+          "return_type": "float"
+        },
+        {
+          "arguments": [
+            "complex",
+            "float"
+          ],
+          "return_type": "complex"
+        },
+        {
+          "arguments": [
+            "complex",
+            "complex"
+          ],
+          "return_type": "complex"
+        },
+        {
+          "arguments": [
+            "hyper",
+            "float"
+          ],
+          "return_type": "hyper"
+        },
+        {
+          "arguments": [
+            "color",
+            "float"
+          ],
+          "return_type": "color"
+        }
+      ]
+    },
+    {
+      "name": "<",
+      "overloads": [
+        {
+          "arguments": [
+            "int",
+            "int"
+          ],
+          "return_type": "bool"
+        },
+        {
+          "arguments": [
+            "float",
+            "float"
+          ],
+          "return_type": "bool"
+        },
+        {
+          "arguments": [
+            "complex",
+            "complex"
+          ],
+          "return_type": "bool"
+        }
+      ]
+    },
+    {
+      "name": "<=",
+      "overloads": [
+        {
+          "arguments": [
+            "int",
+            "int"
+          ],
+          "return_type": "bool"
+        },
+        {
+          "arguments": [
+            "float",
+            "float"
+          ],
+          "return_type": "bool"
+        },
+        {
+          "arguments": [
+            "complex",
+            "complex"
+          ],
+          "return_type": "bool"
+        }
+      ]
+    },
+    {
+      "name": "==",
+      "overloads": [
+        {
+          "arguments": [
+            "int",
+            "int"
+          ],
+          "return_type": "bool"
+        },
+        {
+          "arguments": [
+            "float",
+            "float"
+          ],
+          "return_type": "bool"
+        },
+        {
+          "arguments": [
+            "complex",
+            "complex"
+          ],
+          "return_type": "bool"
+        },
+        {
+          "arguments": [
+            "bool",
+            "bool"
+          ],
+          "return_type": "bool"
+        }
+      ]
+    },
+    {
+      "name": ">",
+      "overloads": [
+        {
+          "arguments": [
+            "int",
+            "int"
+          ],
+          "return_type": "bool"
+        },
+        {
+          "arguments": [
+            "float",
+            "float"
+          ],
+          "return_type": "bool"
+        },
+        {
+          "arguments": [
+            "complex",
+            "complex"
+          ],
+          "return_type": "bool"
+        }
+      ]
+    },
+    {
+      "name": ">=",
+      "overloads": [
+        {
+          "arguments": [
+            "int",
+            "int"
+          ],
+          "return_type": "bool"
+        },
+        {
+          "arguments": [
+            "float",
+            "float"
+          ],
+          "return_type": "bool"
+        },
+        {
+          "arguments": [
+            "complex",
+            "complex"
+          ],
+          "return_type": "bool"
+        }
+      ]
+    },
+    {
+      "name": "^",
+      "overloads": [
+        {
+          "arguments": [
+            "float",
+            "float"
+          ],
+          "return_type": "float"
+        },
+        {
+          "arguments": [
+            "complex",
+            "float"
+          ],
+          "return_type": "complex"
+        },
+        {
+          "arguments": [
+            "complex",
+            "complex"
+          ],
+          "return_type": "complex"
+        }
+      ]
+    },
+    {
+      "name": "_alloc",
+      "overloads": [
+        {
+          "arguments": [
+            "array",
+            "int",
+            "int"
+          ],
+          "return_type": "array"
+        },
+        {
+          "arguments": [
+            "array",
+            "int",
+            "int",
+            "int"
+          ],
+          "return_type": "array"
+        },
+        {
+          "arguments": [
+            "array",
+            "int",
+            "int",
+            "int",
+            "int"
+          ],
+          "return_type": "array"
+        },
+        {
+          "arguments": [
+            "array",
+            "int",
+            "int",
+            "int",
+            "int",
+            "int"
+          ],
+          "return_type": "array"
+        }
+      ]
+    },
+    {
+      "name": "_image",
+      "overloads": [
+        {
+          "arguments": [
+            "image",
+            "complex"
+          ],
+          "return_type": "color"
+        }
+      ]
+    },
+    {
+      "name": "_read_lookup",
+      "overloads": [
+        {
+          "arguments": [
+            "int array",
+            "int"
+          ],
+          "return_type": "int"
+        },
+        {
+          "arguments": [
+            "int array",
+            "int",
+            "int"
+          ],
+          "return_type": "int"
+        },
+        {
+          "arguments": [
+            "int array",
+            "int",
+            "int",
+            "int"
+          ],
+          "return_type": "int"
+        },
+        {
+          "arguments": [
+            "int array",
+            "int",
+            "int",
+            "int",
+            "int"
+          ],
+          "return_type": "int"
+        },
+        {
+          "arguments": [
+            "float array",
+            "int"
+          ],
+          "return_type": "float"
+        },
+        {
+          "arguments": [
+            "float array",
+            "int",
+            "int"
+          ],
+          "return_type": "float"
+        },
+        {
+          "arguments": [
+            "float array",
+            "int",
+            "int",
+            "int"
+          ],
+          "return_type": "float"
+        },
+        {
+          "arguments": [
+            "float array",
+            "int",
+            "int",
+            "int",
+            "int"
+          ],
+          "return_type": "float"
+        },
+        {
+          "arguments": [
+            "complex array",
+            "int"
+          ],
+          "return_type": "complex"
+        },
+        {
+          "arguments": [
+            "complex array",
+            "int",
+            "int"
+          ],
+          "return_type": "complex"
+        },
+        {
+          "arguments": [
+            "complex array",
+            "int",
+            "int",
+            "int"
+          ],
+          "return_type": "complex"
+        },
+        {
+          "arguments": [
+            "complex array",
+            "int",
+            "int",
+            "int",
+            "int"
+          ],
+          "return_type": "complex"
+        }
+      ]
+    },
+    {
+      "name": "_write_lookup",
+      "overloads": [
+        {
+          "arguments": [
+            "int array",
+            "int",
+            "int"
+          ],
+          "return_type": "bool"
+        },
+        {
+          "arguments": [
+            "int array",
+            "int",
+            "int",
+            "int"
+          ],
+          "return_type": "bool"
+        },
+        {
+          "arguments": [
+            "int array",
+            "int",
+            "int",
+            "int",
+            "int"
+          ],
+          "return_type": "bool"
+        },
+        {
+          "arguments": [
+            "int array",
+            "int",
+            "int",
+            "int",
+            "int",
+            "int"
+          ],
+          "return_type": "bool"
+        },
+        {
+          "arguments": [
+            "float array",
+            "int",
+            "float"
+          ],
+          "return_type": "bool"
+        },
+        {
+          "arguments": [
+            "float array",
+            "int",
+            "int",
+            "float"
+          ],
+          "return_type": "bool"
+        },
+        {
+          "arguments": [
+            "float array",
+            "int",
+            "int",
+            "int",
+            "float"
+          ],
+          "return_type": "bool"
+        },
+        {
+          "arguments": [
+            "float array",
+            "int",
+            "int",
+            "int",
+            "int",
+            "float"
+          ],
+          "return_type": "bool"
+        },
+        {
+          "arguments": [
+            "complex array",
+            "int",
+            "complex"
+          ],
+          "return_type": "bool"
+        },
+        {
+          "arguments": [
+            "complex array",
+            "int",
+            "int",
+            "complex"
+          ],
+          "return_type": "bool"
+        },
+        {
+          "arguments": [
+            "complex array",
+            "int",
+            "int",
+            "int",
+            "complex"
+          ],
+          "return_type": "bool"
+        },
+        {
+          "arguments": [
+            "complex array",
+            "int",
+            "int",
+            "int",
+            "int",
+            "complex"
+          ],
+          "return_type": "bool"
+        }
+      ]
+    },
+    {
+      "name": "abs",
+      "overloads": [
+        {
+          "arguments": [
+            "int"
+          ],
+          "return_type": "int"
+        },
+        {
+          "arguments": [
+            "float"
+          ],
+          "return_type": "float"
+        },
+        {
+          "arguments": [
+            "complex"
+          ],
+          "return_type": "complex"
+        }
+      ]
+    },
+    {
+      "name": "acos",
+      "overloads": [
+        {
+          "arguments": [
+            "float"
+          ],
+          "return_type": "float"
+        },
+        {
+          "arguments": [
+            "complex"
+          ],
+          "return_type": "complex"
+        },
+        {
+          "arguments": [
+            "hyper"
+          ],
+          "return_type": "hyper"
+        }
+      ]
+    },
+    {
+      "name": "acosh",
+      "overloads": [
+        {
+          "arguments": [
+            "float"
+          ],
+          "return_type": "float"
+        },
+        {
+          "arguments": [
+            "complex"
+          ],
+          "return_type": "complex"
+        },
+        {
+          "arguments": [
+            "hyper"
+          ],
+          "return_type": "hyper"
+        }
+      ]
+    },
+    {
+      "name": "alpha",
+      "overloads": [
+        {
+          "arguments": [
+            "color"
+          ],
+          "return_type": "float"
+        }
+      ]
+    },
+    {
+      "name": "asin",
+      "overloads": [
+        {
+          "arguments": [
+            "float"
+          ],
+          "return_type": "float"
+        },
+        {
+          "arguments": [
+            "complex"
+          ],
+          "return_type": "complex"
+        },
+        {
+          "arguments": [
+            "hyper"
+          ],
+          "return_type": "hyper"
+        }
+      ]
+    },
+    {
+      "name": "asinh",
+      "overloads": [
+        {
+          "arguments": [
+            "float"
+          ],
+          "return_type": "float"
+        },
+        {
+          "arguments": [
+            "complex"
+          ],
+          "return_type": "complex"
+        },
+        {
+          "arguments": [
+            "hyper"
+          ],
+          "return_type": "hyper"
+        }
+      ]
+    },
+    {
+      "name": "atan",
+      "overloads": [
+        {
+          "arguments": [
+            "float"
+          ],
+          "return_type": "float"
+        },
+        {
+          "arguments": [
+            "complex"
+          ],
+          "return_type": "complex"
+        },
+        {
+          "arguments": [
+            "hyper"
+          ],
+          "return_type": "hyper"
+        }
+      ]
+    },
+    {
+      "name": "atan2",
+      "overloads": [
+        {
+          "arguments": [
+            "complex"
+          ],
+          "return_type": "float"
+        }
+      ]
+    },
+    {
+      "name": "atanh",
+      "overloads": [
+        {
+          "arguments": [
+            "float"
+          ],
+          "return_type": "float"
+        },
+        {
+          "arguments": [
+            "complex"
+          ],
+          "return_type": "complex"
+        },
+        {
+          "arguments": [
+            "hyper"
+          ],
+          "return_type": "hyper"
+        }
+      ]
+    },
+    {
+      "name": "blend",
+      "overloads": [
+        {
+          "arguments": [
+            "color",
+            "color",
+            "float"
+          ],
+          "return_type": "color"
+        }
+      ]
+    },
+    {
+      "name": "blue",
+      "overloads": [
+        {
+          "arguments": [
+            "color"
+          ],
+          "return_type": "float"
+        }
+      ]
+    },
+    {
+      "name": "bool",
+      "overloads": [
+        {
+          "arguments": [
+            "bool"
+          ],
+          "return_type": "bool"
+        }
+      ]
+    },
+    {
+      "name": "cabs",
+      "overloads": [
+        {
+          "arguments": [
+            "complex"
+          ],
+          "return_type": "float"
+        }
+      ]
+    },
+    {
+      "name": "ceil",
+      "overloads": [
+        {
+          "arguments": [
+            "float"
+          ],
+          "return_type": "int"
+        },
+        {
+          "arguments": [
+            "complex"
+          ],
+          "return_type": "complex"
+        }
+      ]
+    },
+    {
+      "name": "cmag",
+      "overloads": [
+        {
+          "arguments": [
+            "complex"
+          ],
+          "return_type": "float"
+        },
+        {
+          "arguments": [
+            "hyper"
+          ],
+          "return_type": "float"
+        }
+      ]
+    },
+    {
+      "name": "color",
+      "overloads": [
+        {
+          "arguments": [
+            "float",
+            "float",
+            "float",
+            "float"
+          ],
+          "return_type": "color"
+        }
+      ]
+    },
+    {
+      "name": "complex",
+      "overloads": [
+        {
+          "arguments": [
+            "float",
+            "float"
+          ],
+          "return_type": "complex"
+        }
+      ]
+    },
+    {
+      "name": "compose",
+      "overloads": [
+        {
+          "arguments": [
+            "color",
+            "color",
+            "float"
+          ],
+          "return_type": "color"
+        }
+      ]
+    },
+    {
+      "name": "conj",
+      "overloads": [
+        {
+          "arguments": [
+            "complex"
+          ],
+          "return_type": "complex"
+        },
+        {
+          "arguments": [
+            "hyper"
+          ],
+          "return_type": "hyper"
+        }
+      ]
+    },
+    {
+      "name": "cos",
+      "overloads": [
+        {
+          "arguments": [
+            "float"
+          ],
+          "return_type": "float"
+        },
+        {
+          "arguments": [
+            "complex"
+          ],
+          "return_type": "complex"
+        },
+        {
+          "arguments": [
+            "hyper"
+          ],
+          "return_type": "hyper"
+        }
+      ]
+    },
+    {
+      "name": "cosh",
+      "overloads": [
+        {
+          "arguments": [
+            "float"
+          ],
+          "return_type": "float"
+        },
+        {
+          "arguments": [
+            "complex"
+          ],
+          "return_type": "complex"
+        },
+        {
+          "arguments": [
+            "hyper"
+          ],
+          "return_type": "hyper"
+        }
+      ]
+    },
+    {
+      "name": "cosxx",
+      "overloads": [
+        {
+          "arguments": [
+            "complex"
+          ],
+          "return_type": "complex"
+        },
+        {
+          "arguments": [
+            "hyper"
+          ],
+          "return_type": "hyper"
+        }
+      ]
+    },
+    {
+      "name": "cotan",
+      "overloads": [
+        {
+          "arguments": [
+            "float"
+          ],
+          "return_type": "float"
+        },
+        {
+          "arguments": [
+            "complex"
+          ],
+          "return_type": "complex"
+        },
+        {
+          "arguments": [
+            "hyper"
+          ],
+          "return_type": "hyper"
+        }
+      ]
+    },
+    {
+      "name": "cotanh",
+      "overloads": [
+        {
+          "arguments": [
+            "float"
+          ],
+          "return_type": "float"
+        },
+        {
+          "arguments": [
+            "complex"
+          ],
+          "return_type": "complex"
+        },
+        {
+          "arguments": [
+            "hyper"
+          ],
+          "return_type": "hyper"
+        }
+      ]
+    },
+    {
+      "name": "exp",
+      "overloads": [
+        {
+          "arguments": [
+            "float"
+          ],
+          "return_type": "float"
+        },
+        {
+          "arguments": [
+            "complex"
+          ],
+          "return_type": "complex"
+        },
+        {
+          "arguments": [
+            "hyper"
+          ],
+          "return_type": "hyper"
+        }
+      ]
+    },
+    {
+      "name": "flip",
+      "overloads": [
+        {
+          "arguments": [
+            "complex"
+          ],
+          "return_type": "complex"
+        },
+        {
+          "arguments": [
+            "hyper"
+          ],
+          "return_type": "hyper"
+        }
+      ]
+    },
+    {
+      "name": "float",
+      "overloads": [
+        {
+          "arguments": [
+            "float"
+          ],
+          "return_type": "float"
+        }
+      ]
+    },
+    {
+      "name": "floor",
+      "overloads": [
+        {
+          "arguments": [
+            "float"
+          ],
+          "return_type": "int"
+        },
+        {
+          "arguments": [
+            "complex"
+          ],
+          "return_type": "complex"
+        }
+      ]
+    },
+    {
+      "name": "gradient",
+      "overloads": [
+        {
+          "arguments": [
+            "float"
+          ],
+          "return_type": "color"
+        }
+      ]
+    },
+    {
+      "name": "green",
+      "overloads": [
+        {
+          "arguments": [
+            "color"
+          ],
+          "return_type": "float"
+        }
+      ]
+    },
+    {
+      "name": "hsl",
+      "overloads": [
+        {
+          "arguments": [
+            "float",
+            "float",
+            "float"
+          ],
+          "return_type": "color"
+        }
+      ]
+    },
+    {
+      "name": "hsla",
+      "overloads": [
+        {
+          "arguments": [
+            "float",
+            "float",
+            "float",
+            "float"
+          ],
+          "return_type": "color"
+        }
+      ]
+    },
+    {
+      "name": "hsv",
+      "overloads": [
+        {
+          "arguments": [
+            "float",
+            "float",
+            "float"
+          ],
+          "return_type": "color"
+        }
+      ]
+    },
+    {
+      "name": "hue",
+      "overloads": [
+        {
+          "arguments": [
+            "color"
+          ],
+          "return_type": "float"
+        }
+      ]
+    },
+    {
+      "name": "hyper",
+      "overloads": [
+        {
+          "arguments": [
+            "float",
+            "float",
+            "float",
+            "float"
+          ],
+          "return_type": "hyper"
+        },
+        {
+          "arguments": [
+            "complex",
+            "complex"
+          ],
+          "return_type": "hyper"
+        }
+      ]
+    },
+    {
+      "name": "hyper_j",
+      "overloads": [
+        {
+          "arguments": [
+            "hyper"
+          ],
+          "return_type": "float"
+        }
+      ]
+    },
+    {
+      "name": "hyper_jk",
+      "overloads": [
+        {
+          "arguments": [
+            "hyper"
+          ],
+          "return_type": "complex"
+        }
+      ]
+    },
+    {
+      "name": "hyper_k",
+      "overloads": [
+        {
+          "arguments": [
+            "hyper"
+          ],
+          "return_type": "float"
+        }
+      ]
+    },
+    {
+      "name": "hyper_ri",
+      "overloads": [
+        {
+          "arguments": [
+            "hyper"
+          ],
+          "return_type": "complex"
+        }
+      ]
+    },
+    {
+      "name": "ident",
+      "overloads": [
+        {
+          "arguments": [
+            "int"
+          ],
+          "return_type": "int"
+        },
+        {
+          "arguments": [
+            "float"
+          ],
+          "return_type": "float"
+        },
+        {
+          "arguments": [
+            "complex"
+          ],
+          "return_type": "complex"
+        },
+        {
+          "arguments": [
+            "bool"
+          ],
+          "return_type": "bool"
+        },
+        {
+          "arguments": [
+            "hyper"
+          ],
+          "return_type": "hyper"
+        }
+      ]
+    },
+    {
+      "name": "imag",
+      "overloads": [
+        {
+          "arguments": [
+            "complex"
+          ],
+          "return_type": "float"
+        },
+        {
+          "arguments": [
+            "hyper"
+          ],
+          "return_type": "float"
+        }
+      ]
+    },
+    {
+      "name": "imag2",
+      "overloads": [
+        {
+          "arguments": [
+            "complex"
+          ],
+          "return_type": "float"
+        }
+      ]
+    },
+    {
+      "name": "int",
+      "overloads": [
+        {
+          "arguments": [
+            "int"
+          ],
+          "return_type": "int"
+        }
+      ]
+    },
+    {
+      "name": "log",
+      "overloads": [
+        {
+          "arguments": [
+            "float"
+          ],
+          "return_type": "float"
+        },
+        {
+          "arguments": [
+            "complex"
+          ],
+          "return_type": "complex"
+        },
+        {
+          "arguments": [
+            "hyper"
+          ],
+          "return_type": "hyper"
+        }
+      ]
+    },
+    {
+      "name": "lum",
+      "overloads": [
+        {
+          "arguments": [
+            "color"
+          ],
+          "return_type": "float"
+        }
+      ]
+    },
+    {
+      "name": "manhattan",
+      "overloads": [
+        {
+          "arguments": [
+            "complex"
+          ],
+          "return_type": "float"
+        }
+      ]
+    },
+    {
+      "name": "manhattanish",
+      "overloads": [
+        {
+          "arguments": [
+            "complex"
+          ],
+          "return_type": "float"
+        }
+      ]
+    },
+    {
+      "name": "manhattanish2",
+      "overloads": [
+        {
+          "arguments": [
+            "complex"
+          ],
+          "return_type": "float"
+        }
+      ]
+    },
+    {
+      "name": "max",
+      "overloads": [
+        {
+          "arguments": [
+            "float",
+            "float"
+          ],
+          "return_type": "float"
+        }
+      ]
+    },
+    {
+      "name": "max2",
+      "overloads": [
+        {
+          "arguments": [
+            "complex"
+          ],
+          "return_type": "float"
+        }
+      ]
+    },
+    {
+      "name": "mergemultiply",
+      "overloads": [
+        {
+          "arguments": [
+            "color",
+            "color"
+          ],
+          "return_type": "color"
+        }
+      ]
+    },
+    {
+      "name": "mergenormal",
+      "overloads": [
+        {
+          "arguments": [
+            "color",
+            "color"
+          ],
+          "return_type": "color"
+        }
+      ]
+    },
+    {
+      "name": "min",
+      "overloads": [
+        {
+          "arguments": [
+            "float",
+            "float"
+          ],
+          "return_type": "float"
+        }
+      ]
+    },
+    {
+      "name": "min2",
+      "overloads": [
+        {
+          "arguments": [
+            "complex"
+          ],
+          "return_type": "float"
+        }
+      ]
+    },
+    {
+      "name": "rand",
+      "overloads": [
+        {
+          "arguments": [],
+          "return_type": "complex"
+        }
+      ]
+    },
+    {
+      "name": "real",
+      "overloads": [
+        {
+          "arguments": [
+            "complex"
+          ],
+          "return_type": "float"
+        },
+        {
+          "arguments": [
+            "hyper"
+          ],
+          "return_type": "float"
+        }
+      ]
+    },
+    {
+      "name": "real2",
+      "overloads": [
+        {
+          "arguments": [
+            "complex"
+          ],
+          "return_type": "float"
+        }
+      ]
+    },
+    {
+      "name": "recip",
+      "overloads": [
+        {
+          "arguments": [
+            "float"
+          ],
+          "return_type": "float"
+        },
+        {
+          "arguments": [
+            "complex"
+          ],
+          "return_type": "complex"
+        },
+        {
+          "arguments": [
+            "hyper"
+          ],
+          "return_type": "hyper"
+        }
+      ]
+    },
+    {
+      "name": "red",
+      "overloads": [
+        {
+          "arguments": [
+            "color"
+          ],
+          "return_type": "float"
+        }
+      ]
+    },
+    {
+      "name": "rgb",
+      "overloads": [
+        {
+          "arguments": [
+            "float",
+            "float",
+            "float"
+          ],
+          "return_type": "color"
+        }
+      ]
+    },
+    {
+      "name": "rgba",
+      "overloads": [
+        {
+          "arguments": [
+            "float",
+            "float",
+            "float",
+            "float"
+          ],
+          "return_type": "color"
+        }
+      ]
+    },
+    {
+      "name": "round",
+      "overloads": [
+        {
+          "arguments": [
+            "float"
+          ],
+          "return_type": "int"
+        },
+        {
+          "arguments": [
+            "complex"
+          ],
+          "return_type": "complex"
+        }
+      ]
+    },
+    {
+      "name": "sat",
+      "overloads": [
+        {
+          "arguments": [
+            "color"
+          ],
+          "return_type": "float"
+        }
+      ]
+    },
+    {
+      "name": "sin",
+      "overloads": [
+        {
+          "arguments": [
+            "float"
+          ],
+          "return_type": "float"
+        },
+        {
+          "arguments": [
+            "complex"
+          ],
+          "return_type": "complex"
+        },
+        {
+          "arguments": [
+            "hyper"
+          ],
+          "return_type": "hyper"
+        }
+      ]
+    },
+    {
+      "name": "sinh",
+      "overloads": [
+        {
+          "arguments": [
+            "float"
+          ],
+          "return_type": "float"
+        },
+        {
+          "arguments": [
+            "complex"
+          ],
+          "return_type": "complex"
+        },
+        {
+          "arguments": [
+            "hyper"
+          ],
+          "return_type": "hyper"
+        }
+      ]
+    },
+    {
+      "name": "sqr",
+      "overloads": [
+        {
+          "arguments": [
+            "int"
+          ],
+          "return_type": "int"
+        },
+        {
+          "arguments": [
+            "float"
+          ],
+          "return_type": "float"
+        },
+        {
+          "arguments": [
+            "complex"
+          ],
+          "return_type": "complex"
+        },
+        {
+          "arguments": [
+            "hyper"
+          ],
+          "return_type": "hyper"
+        }
+      ]
+    },
+    {
+      "name": "sqrt",
+      "overloads": [
+        {
+          "arguments": [
+            "float"
+          ],
+          "return_type": "float"
+        },
+        {
+          "arguments": [
+            "complex"
+          ],
+          "return_type": "complex"
+        },
+        {
+          "arguments": [
+            "hyper"
+          ],
+          "return_type": "hyper"
+        }
+      ]
+    },
+    {
+      "name": "@_transfer",
+      "overloads": [
+        {
+          "arguments": [
+            "float"
+          ],
+          "return_type": "float"
+        }
+      ]
+    },
+    {
+      "name": "@fn1",
+      "overloads": [
+        {
+          "arguments": [
+            "complex"
+          ],
+          "return_type": "complex"
+        }
+      ]
+    },
+    {
+      "name": "@fn2",
+      "overloads": [
+        {
+          "arguments": [
+            "complex"
+          ],
+          "return_type": "complex"
+        }
+      ]
+    },
+    {
+      "name": "@fn3",
+      "overloads": [
+        {
+          "arguments": [
+            "complex"
+          ],
+          "return_type": "complex"
+        }
+      ]
+    },
+    {
+      "name": "@fn4",
+      "overloads": [
+        {
+          "arguments": [
+            "complex"
+          ],
+          "return_type": "complex"
+        }
+      ]
+    },
+    {
+      "name": "neg",
+      "overloads": [
+        {
+          "arguments": [
+            "int"
+          ],
+          "return_type": "int"
+        },
+        {
+          "arguments": [
+            "float"
+          ],
+          "return_type": "float"
+        },
+        {
+          "arguments": [
+            "complex"
+          ],
+          "return_type": "complex"
+        },
+        {
+          "arguments": [
+            "hyper"
+          ],
+          "return_type": "hyper"
+        }
+      ]
+    },
+    {
+      "name": "not",
+      "overloads": [
+        {
+          "arguments": [
+            "bool"
+          ],
+          "return_type": "bool"
+        }
+      ]
+    },
+    {
+      "name": "tan",
+      "overloads": [
+        {
+          "arguments": [
+            "float"
+          ],
+          "return_type": "float"
+        },
+        {
+          "arguments": [
+            "complex"
+          ],
+          "return_type": "complex"
+        },
+        {
+          "arguments": [
+            "hyper"
+          ],
+          "return_type": "hyper"
+        }
+      ]
+    },
+    {
+      "name": "tanh",
+      "overloads": [
+        {
+          "arguments": [
+            "float"
+          ],
+          "return_type": "float"
+        },
+        {
+          "arguments": [
+            "complex"
+          ],
+          "return_type": "complex"
+        },
+        {
+          "arguments": [
+            "hyper"
+          ],
+          "return_type": "hyper"
+        }
+      ]
+    },
+    {
+      "name": "trunc",
+      "overloads": [
+        {
+          "arguments": [
+            "float"
+          ],
+          "return_type": "int"
+        },
+        {
+          "arguments": [
+            "complex"
+          ],
+          "return_type": "complex"
+        }
+      ]
+    },
+    {
+      "name": "zero",
+      "overloads": [
+        {
+          "arguments": [
+            "int"
+          ],
+          "return_type": "int"
+        },
+        {
+          "arguments": [
+            "float"
+          ],
+          "return_type": "float"
+        },
+        {
+          "arguments": [
+            "complex"
+          ],
+          "return_type": "complex"
+        }
+      ]
+    },
+    {
+      "name": "||",
+      "overloads": [
+        {
+          "arguments": [
+            "bool",
+            "bool"
+          ],
+          "return_type": "bool"
+        }
+      ]
+    }
+  ],
+  "types": [
+    "bool",
+    "int",
+    "float",
+    "complex",
+    "color",
+    "string",
+    "hyper",
+    "grad",
+    "image",
+    "array",
+    "int array",
+    "float array",
+    "complex array"
+  ]
+}

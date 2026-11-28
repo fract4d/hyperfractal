@@ -122,6 +122,16 @@ tile assembly, restart/cancellation, bounded updates, and shutdown tests.
 Run `cargo clippy --all-targets -- -D warnings`
 and `cargo fmt --check` before submitting changes.
 
+### Formula compiler compatibility corpus
+
+Stage 1 of the formula compiler is a portable compatibility corpus, not a Rust
+parser or backend. `formulas` contains the legacy formula libraries;
+`tests/compiler_corpus` contains normalized compiler-test expectations, parameter
+schemas, and a coverage report.
+Run `cargo test --test compiler_corpus` for source/manifest consistency checks.
+See [the corpus documentation](tests/compiler_corpus/README.md) for Python-oracle
+regeneration, compatibility checks, known diagnostics, and unverified stages.
+
 ### Image regression fixtures
 
 `tests/fixtures` contains paired JSON parameters and reference PNGs for the default

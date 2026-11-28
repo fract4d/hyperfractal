@@ -1,0 +1,97 @@
+# Formula compiler compatibility corpus
+
+Stage 1 provides fixtures, not a Rust formula compiler. The sources and input
+strings are reused from gnofract4d. Regeneration needs that repository; ordinary
+Rust consistency tests need neither Python nor a sibling checkout.
+
+## Contents
+
+- [The root formulas directory](../../formulas/): byte-for-byte copies of all 14
+  formula-language libraries.
+  `.frm`/`.ufm` contain orbit formulas, `.cfrm`/`.ucl` coloring formulas, and
+  `.uxf` transforms. Coloring files are not native C source.
+- `manifest.json`: 533 entries with stable `filename::formula-name` identities,
+  source lines and SHA-256 fingerprints, section/node inventories, discovered
+  parameter types/defaults/metadata, function signatures/default bindings/choices,
+  typed operation and conversion facts, warnings, and per-stage outcomes.
+  A failed analysis explicitly marks its parameter schema incomplete.
+- `cases.json`: statically resolved inputs from the legacy compiler tests,
+  preprocessed text, tokens, normalized syntax, semantic facts and diagnostics.
+  Original file/test/line provenance and precedence-equivalence pairs are retained.
+  The complete selected-test-method catalog and unresolved inputs are explicit.
+- `language.json`: legacy types, implicit conversions, and ordered standard-library
+  overload signatures. Resolution uses the first compatible signature.
+- `coverage.json`: entry-level diagnostic inventory, stage totals, feature matrix,
+  and test categories: preprocessing, syntax, names/types, parameters, control flow,
+  builtins, and execution.
+
+`sterling2.txt` is recorded separately as a non-formula companion, with its source
+fingerprint; it is not copied into the language corpus.
+
+All 533 entries parse. **532 analyze and generate C independently with their
+default function bindings.** `experiments.cfrm::OrbitTrace` fails analysis with
+`Unknown function plot on line 1057`; C generation is therefore not attempted.
+The isolated C-generation path follows the legacy `fc.compile_one` implementation.
+Generated C and Python IR objects, temporaries, and labels are not fixture outputs.
+Defaults retain the legacy source-level values, including RGB triplets for some
+color parameters; they are not a flattened native parameter block, and no missing
+alpha component is invented.
+
+## Refresh and validate
+
+From the hyperfractal repository root:
+
+```text
+python tools\export_compiler_corpus.py C:\path\to\gnofract4d --check
+python -m unittest tools.test_export_compiler_corpus
+cargo test --test compiler_corpus
+```
+
+`--check` is the default and does not modify checked-in fixtures. It reimports the
+legacy frontend and independently evaluates every entry and extracted test input;
+missing/added/changed sources, entries, diagnostics, or oracle implementation
+fingerprints cause a nonzero exit status. Run this in compatibility CI wherever
+the legacy checkout is available. Rust-only CI checks fixture/source fingerprints,
+identities, schemas, coverage, and diagnostic consistency, **not compilation**.
+The Python tests exercise missing-entry, new-failure, and unexpected-success drift.
+
+For an intentional compatibility change:
+
+```text
+python tools\export_compiler_corpus.py C:\path\to\gnofract4d --update
+```
+
+Review the source, semantic, diagnostic, and coverage changes before committing.
+The exporter never removes obsolete fixtures automatically; remove obsolete files
+explicitly after review. Output is deterministic and does not contain machine paths
+or timestamps. `--output` selects a destination repository root: libraries go into
+its `formulas/` directory and expectations into `tests/compiler_corpus/`.
+Python 3.6 or newer and the legacy repository's bundled parser
+modules suffice; the exporter does not import the platform-bound test harness.
+
+## Boundaries and known gaps
+
+The method catalog covers seven test modules. Inputs are extracted through a
+restricted Python AST evaluator, not by executing arbitrary test code.
+Dynamic generated expressions and a manual environment-dependent experiment are
+listed under `unextracted_inputs`; methods testing Python-only data structures
+may have no formula-string input. Type/overload facts are exported directly as
+portable language tables rather than retaining Python objects.
+
+Execution cases preserve legacy assertions' expected stdout and section, where
+statically available, but **have not been compiled or executed here**. `null`
+stdout means a dynamically constructed reference, not an expected runtime result.
+Successful C generation does not establish successful native compilation,
+execution, or Cranelift lowering. Those stages remain explicitly unverified /
+not implemented, and the feature matrix reports zero native-verified entries.
+
+The migrated `repeat/until` parser case also includes an independent analysis
+probe documenting the legacy semantic gap. A `global` section can be translated,
+but the legacy default C execution template does not interpolate it; its runtime
+behavior must not be inferred from C-generation success.
+
+Later Rust stages should compare actual preprocessing, syntax, analysis, and
+specialized backend results against these expectations. Do not treat fixture
+consistency tests as a substitute for running that implementation. Function
+parameters remain symbolic in analysis; selecting another standard-library
+implementation regenerates specialized code without reparsing the source.

@@ -1,4 +1,5 @@
 mod app;
+mod escape;
 mod fractal;
 mod render;
 

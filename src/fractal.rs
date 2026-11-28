@@ -1,4 +1,9 @@
-use std::io;
+use std::{
+    io,
+    sync::atomic::{AtomicU32, Ordering},
+};
+
+use crate::escape::{escape, Orbit};
 
 pub const MAX_DIMENSION: u32 = 4096;
 pub const TILE_SIDE: u32 = 64;
@@ -179,19 +184,19 @@ impl RenderSpec {
         ]
     }
 
-    pub fn compute_tile(&self, rect: TileRect, cancelled: impl Fn() -> bool) -> Option<Vec<u8>> {
+    pub fn compute_tile(&self, rect: TileRect, cancelled: &AtomicU32) -> Option<Vec<u8>> {
         assert!(
             rect.right() <= self.width && rect.bottom() <= self.height,
             "Tile rectangle exceeds image bounds"
         );
         let mut pixels = Vec::with_capacity((rect.width * rect.height * 4) as usize);
         for y in rect.y..rect.bottom() {
-            if cancelled() {
+            if cancelled.load(Ordering::Relaxed) != 0 {
                 return None;
             }
             for x in rect.x..rect.right() {
                 let [real, imaginary] = self.coordinate(f64::from(x) + 0.5, f64::from(y) + 0.5);
-                let color = match escape(real, imaginary, self.iterations, &cancelled) {
+                let color = match escape(real, imaginary, self.iterations, cancelled) {
                     Orbit::Cancelled => return None,
                     Orbit::Interior => [0, 0, 0, 255],
                     Orbit::Escaped(iterations) => {
@@ -211,39 +216,9 @@ impl RenderSpec {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
-enum Orbit {
-    Interior,
-    Escaped(u32),
-    Cancelled,
-}
-
-fn escape(real: f64, imaginary: f64, limit: u32, cancelled: &impl Fn() -> bool) -> Orbit {
-    let (mut zr, mut zi) = (0.0, 0.0);
-    for iteration in 0..limit {
-        if iteration % 64 == 0 && cancelled() {
-            return Orbit::Cancelled;
-        }
-        (zr, zi) = (zr * zr - zi * zi + real, 2.0 * zr * zi + imaginary);
-        if zr * zr + zi * zi > 4.0 {
-            return Orbit::Escaped(iteration + 1);
-        }
-    }
-    Orbit::Interior
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::Cell;
-
-    #[test]
-    fn known_points_and_escape_on_last_iteration() {
-        assert_eq!(escape(0.0, 0.0, 100, &|| false), Orbit::Interior);
-        assert_eq!(escape(-1.0, 0.0, 100, &|| false), Orbit::Interior);
-        assert_eq!(escape(2.0, 0.0, 2, &|| false), Orbit::Escaped(2));
-        assert_eq!(escape(1.0, 1.0, 100, &|| false), Orbit::Escaped(2));
-    }
 
     #[test]
     fn pixel_centers_preserve_aspect_and_imaginary_axis_orientation() {
@@ -328,20 +303,9 @@ mod tests {
     fn compute_tile_rejects_rectangles_outside_its_image() {
         let spec = RenderSpec::new(1, 1, [0.0, 0.0], 1.0, 10).unwrap();
         for rect in [TileRect::new(1, 0, 1, 1), TileRect::new(0, 1, 1, 1)] {
-            assert!(std::panic::catch_unwind(|| spec.compute_tile(rect, || false)).is_err());
+            assert!(
+                std::panic::catch_unwind(|| spec.compute_tile(rect, &AtomicU32::new(0))).is_err()
+            );
         }
-    }
-
-    #[test]
-    fn cancels_inside_a_non_escaping_pixel() {
-        let checks = Cell::new(0);
-        assert_eq!(
-            escape(0.0, 0.0, u32::MAX, &|| {
-                checks.set(checks.get() + 1);
-                checks.get() == 3
-            }),
-            Orbit::Cancelled
-        );
-        assert_eq!(checks.get(), 3);
     }
 }

@@ -1,7 +1,7 @@
 use std::{
     io,
     sync::{
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicU32, AtomicUsize, Ordering},
         Arc, Condvar, Mutex, MutexGuard,
     },
     thread::{self, JoinHandle},
@@ -113,6 +113,7 @@ struct RenderJob {
     id: RenderId,
     spec: Arc<RenderSpec>,
     next_tile: AtomicUsize,
+    cancel_flag: Arc<AtomicU32>,
     cancelled: Receiver<()>,
     results: Sender<RenderMessage>,
 }
@@ -120,7 +121,7 @@ struct RenderJob {
 // Checks cancellation and publishes results with interruptible backpressure.
 impl RenderJob {
     fn is_cancelled(&self) -> bool {
-        matches!(self.cancelled.try_recv(), Err(TryRecvError::Disconnected))
+        self.cancel_flag.load(Ordering::Relaxed) != 0
     }
 
     fn publish(&self, message: RenderMessage, wake: &Wake) -> bool {
@@ -138,6 +139,19 @@ impl RenderJob {
                 }
             }
         }
+    }
+}
+
+/// Keeps atomic polling and channel wakeups tied to the same render-generation lifetime.
+struct Cancellation {
+    flag: Arc<AtomicU32>,
+    _sender: Sender<()>,
+}
+
+// Signals running kernels before disconnecting the channel that wakes blocked publishers.
+impl Drop for Cancellation {
+    fn drop(&mut self) {
+        self.flag.store(1, Ordering::Relaxed);
     }
 }
 
@@ -203,7 +217,7 @@ pub struct RenderEngine {
     shared: Arc<Shared>,
     threads: Vec<(String, JoinHandle<io::Result<()>>)>,
     exited: Receiver<String>,
-    cancellation: Option<Sender<()>>,
+    cancellation: Option<Cancellation>,
     workers: usize,
     next_id: RenderId,
     stopped: bool,
@@ -268,10 +282,12 @@ impl RenderEngine {
         let spec = Arc::new(spec);
         let (sender, receiver) = bounded(self.workers * 2);
         let (cancel, cancelled) = bounded(0);
+        let cancel_flag = Arc::new(AtomicU32::new(0));
         let job = Arc::new(RenderJob {
             id,
             spec: Arc::clone(&spec),
             next_tile: AtomicUsize::new(0),
+            cancel_flag: Arc::clone(&cancel_flag),
             cancelled,
             results: sender,
         });
@@ -281,7 +297,10 @@ impl RenderEngine {
         state.active = None;
         state.prepared = None;
         state.pending = Some(job);
-        self.cancellation = Some(cancel);
+        self.cancellation = Some(Cancellation {
+            flag: cancel_flag,
+            _sender: cancel,
+        });
         self.next_id = id;
         self.shared.changed.notify_all();
         Ok(RenderSession { id, receiver })
@@ -439,7 +458,7 @@ fn compute(shared: &Shared, wake: &Wake) -> io::Result<()> {
             let Some(rect) = job.spec.tile(index) else {
                 break;
             };
-            let Some(pixels) = job.spec.compute_tile(rect, || job.is_cancelled()) else {
+            let Some(pixels) = job.spec.compute_tile(rect, &job.cancel_flag) else {
                 break;
             };
             if !job.publish(
@@ -493,10 +512,11 @@ mod tests {
             };
             assert!(image.accept(&tile).unwrap());
         }
+        let cancel_flag = AtomicU32::new(0);
         for y in 0..spec.height() {
             for x in 0..spec.width() {
                 let rect = TileRect::new(x, y, 1, 1);
-                let expected = spec.compute_tile(rect, || false).unwrap();
+                let expected = spec.compute_tile(rect, &cancel_flag).unwrap();
                 let start = ((y * spec.width() + x) * 4) as usize;
                 assert_eq!(&image.pixels[start..start + 4], expected);
             }
@@ -511,6 +531,16 @@ mod tests {
             .request(RenderSpec::new(512, 512, [3.0, 0.0], 1.0, 10).unwrap())
             .unwrap();
         let old_image = ready(&engine, &old);
+        let old_flag = Arc::clone(
+            &engine
+                .shared
+                .lock()
+                .unwrap()
+                .active
+                .as_ref()
+                .unwrap()
+                .cancel_flag,
+        );
         let deadline = Instant::now() + Duration::from_secs(5);
         while !old.receiver.is_full() {
             assert!(Instant::now() < deadline, "results did not fill");
@@ -520,6 +550,15 @@ mod tests {
             .request(RenderSpec::new(9, 7, [0.0, 0.0], 1.0, 10).unwrap())
             .unwrap();
         let mut image = ready(&engine, &new);
+        assert_ne!(old_flag.load(Ordering::Relaxed), 0);
+        assert!(!engine
+            .shared
+            .lock()
+            .unwrap()
+            .active
+            .as_ref()
+            .unwrap()
+            .is_cancelled());
         let RenderMessage::Tile(stale) = old.receiver.try_recv().unwrap() else {
             panic!("expected old tile");
         };

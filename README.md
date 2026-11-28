@@ -42,7 +42,9 @@ axis and fit the active GPU's texture limits.
   budget and approximately 2 ms update budget per frame. Individual driver calls
   and allocations can exceed the time budget; this is not a real-time guarantee.
 - Render-generation IDs reject obsolete tiles. Restart clears the display and
-  cancellation interrupts both computation and blocked publication.
+  cancellation interrupts both computation and blocked publication. Each generation
+  owns an atomic cancellation flag; kernels poll it every 64 iterations. Cancelling
+  also disconnects a channel to wake publishers blocked on the results queue.
 - Background wakeups keep progress moving without continuously redrawing an idle
   image. Errors are logged and shown instead of leaving progress silently stalled.
 - The CPU image survives GPU device recovery and is uploaded incrementally to a
@@ -70,12 +72,26 @@ The example prints the generated IR and checks results for known points.
 Run `cargo test --example jit_escape` for iteration-boundary cases and comparison
 against a Rust reference over a grid of points.
 
-The native signature is `extern "C" fn(f64, f64, u32) -> u32`: zero means no escape
-within the iteration limit; otherwise the result is the escaping iteration.
-The owning JIT module keeps executable memory alive until all calls finish.
+The native signature is `extern "C" fn(f64, f64, u32, *const u32) -> i64`:
+zero means no escape within the iteration limit, positive results are the escaping
+iteration, and -1 means cancelled. The pointer addresses an `AtomicU32` flag.
+Both kernels poll cancellation every 64 iterations; Rust uses relaxed atomic loads
+and Cranelift uses its sequentially consistent `atomic_load` instruction.
+The owning JIT module and borrowed atomic flag stay alive throughout each call.
 Cranelift is a development-only dependency; this standalone experiment does not
-change GUI rendering and does not yet implement cancellation or user formulas.
+replace the GUI's Rust kernel and does not yet implement user formulas.
 Generated code runs with the process's privileges, not in a sandbox.
+
+### Benchmark
+
+Run `cargo run --release --example escape_benchmark` to compare the actual Rust
+kernel with the JIT, including cancellation polling against the same zero flag.
+The benchmark checks results, warms both kernels, rotates execution order over
+nine samples, and reports median times for initial-view, interior, and immediately
+escaping points. It also measures an indirect Rust call to distinguish call
+overhead from kernel execution. Compilation, point allocation, GPU work, and
+multi-threaded rendering are excluded. Cranelift uses its default optimization
+settings, printed alongside the IR. Use release mode for meaningful comparisons.
 
 # Desired features
 - can use GPU

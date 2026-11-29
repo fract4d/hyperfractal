@@ -20,7 +20,7 @@ impl Files {
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         );
-        let params = std::env::temp_dir().join(stem).with_extension("params");
+        let params = std::env::temp_dir().join(stem).with_extension("hf");
         let png = params.with_extension("png");
         Self { params, png }
     }
@@ -101,7 +101,7 @@ fn assert_image_fixture(name: &str) {
         .join(name);
     let files = Files::new();
     let output = Command::new(env!("CARGO_BIN_EXE_hyperfractal"))
-        .arg(fixture.with_extension("params"))
+        .arg(fixture.with_extension("hf"))
         .arg("--render")
         .arg(&files.png)
         .output()
@@ -282,7 +282,7 @@ fn formula_search_path_is_ordered_and_explicit_paths_bypass_it() {
     )
     .unwrap();
     let files = Files::new();
-    let params_path = directory.0.join("params").join("view.params");
+    let params_path = directory.0.join("params").join("view.hf");
     let mut parameters = serde_json::json!({
         "x":0,"y":0,"width":1,"xsize":1,"ysize":1,"iterations":20,
         "formula":{"file":"probe.frm","entry":"Probe"}
@@ -454,23 +454,26 @@ fn startup_and_function_aliases_resolve_gf4d_through_the_formula_search_path() {
 
 #[test]
 fn executable_renders_both_functions_and_exits_with_a_complete_png() {
-    let files = Files::new();
-    for (function, expected) in [
-        ("mandelbrot", [27, 15, 119, 255]),
-        ("burning_ship", [0, 0, 0, 255]),
-    ] {
-        fs::write(&files.params, format!(r#"{{"x":-1,"y":-1,"width":1,"xsize":1,"ysize":1,"function":"{function}","iterations":100}}"#)).unwrap();
-        fs::write(&files.png, b"previous output").unwrap();
-        let output = files.command().output().unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        assert!(String::from_utf8_lossy(&output.stdout).contains("Saved"));
-        let (info, pixels) = read_png(&files.png);
-        assert_eq!((info.width, info.height), (1, 1));
-        assert_eq!(pixels, expected);
+    for extension in ["hf", "params"] {
+        let mut files = Files::new();
+        files.params.set_extension(extension);
+        for (function, expected) in [
+            ("mandelbrot", [27, 15, 119, 255]),
+            ("burning_ship", [0, 0, 0, 255]),
+        ] {
+            fs::write(&files.params, format!(r#"{{"x":-1,"y":-1,"width":1,"xsize":1,"ysize":1,"function":"{function}","iterations":100}}"#)).unwrap();
+            fs::write(&files.png, b"previous output").unwrap();
+            let output = files.command().output().unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert!(String::from_utf8_lossy(&output.stdout).contains("Saved"));
+            let (info, pixels) = read_png(&files.png);
+            assert_eq!((info.width, info.height), (1, 1));
+            assert_eq!(pixels, expected);
+        }
     }
 }
 

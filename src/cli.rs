@@ -3,11 +3,11 @@
 use std::{ffi::OsString, io, path::PathBuf};
 
 pub const USAGE: &str =
-    "Usage: hyperfractal [FILE.params] [--render FILE.png] [--debug] [--formula-path DIR]...\n\
+    "Usage: hyperfractal [FILE.hf] [--render FILE.png] [--debug] [--formula-path DIR]...\n\
     Without --render, open the interactive viewer. With --render, save a PNG and exit.\n\
     --debug enables command line verbose output.\n\
     --formula-path sets ordered formula directories (repeatable; default: formulas).\n\
-    FILE.params selects a saved parameter file.";
+    FILE.hf selects a saved parameter file.";
 
 #[derive(Default, Debug)]
 pub struct Options {
@@ -88,23 +88,23 @@ mod tests {
     fn command_line_selects_viewer_or_file_rendering() {
         assert!(parse(&[]).unwrap().params.is_none());
         for args in [
-            vec!["foo.params", "--render", "foo.png"],
-            vec!["--render", "foo.png", "foo.params"],
+            vec!["foo.hf", "--render", "foo.png"],
+            vec!["--render", "foo.png", "foo.hf"],
         ] {
             let options = parse(&args).unwrap();
-            assert_eq!(options.params.unwrap(), PathBuf::from("foo.params"));
+            assert_eq!(options.params.unwrap(), PathBuf::from("foo.hf"));
             assert_eq!(options.render.unwrap(), PathBuf::from("foo.png"));
         }
         assert!(parse(&["--help"]).unwrap().help);
         assert_eq!(
-            parse(&["--", "-view.params"]).unwrap().params.unwrap(),
-            PathBuf::from("-view.params")
+            parse(&["--", "-view.hf"]).unwrap().params.unwrap(),
+            PathBuf::from("-view.hf")
         );
         for args in [
             vec!["--render"],
             vec!["--render", "--help"],
             vec!["--render", "a.png", "--render", "b.png"],
-            vec!["a.params", "b.params"],
+            vec!["a.hf", "b.hf"],
             vec!["--unknown"],
             vec!["--formula-path"],
             vec!["--formula-path", "--debug"],
@@ -121,7 +121,7 @@ mod tests {
             parse(&[
                 "--formula-path",
                 "custom",
-                "foo.params",
+                "foo.hf",
                 "--formula-path",
                 "formulas"
             ])
@@ -136,9 +136,9 @@ mod tests {
         assert!(!parse(&[]).unwrap().debug);
         for args in [
             vec!["--debug"],
-            vec!["--debug", "foo.params"],
-            vec!["foo.params", "--debug"],
-            vec!["foo.params", "--render", "foo.png", "--debug"],
+            vec!["--debug", "foo.hf"],
+            vec!["foo.hf", "--debug"],
+            vec!["foo.hf", "--render", "foo.png", "--debug"],
         ] {
             assert!(parse(&args).unwrap().debug, "{args:?}");
         }

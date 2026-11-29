@@ -172,7 +172,7 @@ impl FractalApp {
                 .set_title("Choose an orbit formula library")
                 .add_filter("Formula libraries", &["frm", "ufm"])
                 .add_filter("All files", &["*"]),
-            params_dialog: rfd::FileDialog::new().add_filter("Parameters", &["params"]),
+            params_dialog: rfd::FileDialog::new().add_filter("Parameters", &["hf", "params"]),
             image_dialog: rfd::FileDialog::new().add_filter("PNG images", &["png"]),
             params_path: None,
             search_path: crate::formula::SearchPath::default(),
@@ -272,7 +272,7 @@ impl FractalApp {
             path.set_extension(if action == FileAction::SaveImage {
                 "png"
             } else {
-                "params"
+                "hf"
             });
         }
         let result = match action {
@@ -1006,9 +1006,12 @@ impl Application for FractalApp {
                         if action == FileAction::Open {
                             dialog.set_title("Open parameters").pick_file()
                         } else {
-                            let name = current
-                                .and_then(Path::file_name)
-                                .map(|name| name.to_string_lossy().into_owned());
+                            let name = current.and_then(Path::file_name).map(|name| {
+                                Path::new(name)
+                                    .with_extension("hf")
+                                    .to_string_lossy()
+                                    .into_owned()
+                            });
                             dialog
                                 .set_title(if action == FileAction::SaveImage {
                                     "Save image"
@@ -1018,7 +1021,7 @@ impl Application for FractalApp {
                                 .set_file_name(if action == FileAction::SaveImage {
                                     "fractal.png"
                                 } else {
-                                    name.as_deref().unwrap_or("untitled.params")
+                                    name.as_deref().unwrap_or("untitled.hf")
                                 })
                                 .save_file()
                         }
@@ -1150,14 +1153,14 @@ mod tests {
     #[test]
     fn file_menu_open_save_and_save_as_track_successful_paths_and_preserve_cancelled_or_failed_actions(
     ) {
-        let first = crate::persistence::TestFile::new("params");
-        let second = crate::persistence::TestFile::new("params");
+        let first = crate::persistence::TestFile::new("hf");
+        let second = crate::persistence::TestFile::new("hf");
         let mut app = FractalApp::new(test_spec(19, 11, [1.25, -0.5], 0.75, 77).unwrap(), false);
         assert!(
             !app.handle_file_action(FileAction::Save, |action, current| {
                 assert_eq!(action, FileAction::Save);
                 assert!(current.is_none());
-                Some(first.0.clone())
+                Some(first.0.with_extension(""))
             })
         );
         assert_eq!(app.params_path.as_ref(), Some(&first.0));
@@ -1172,19 +1175,19 @@ mod tests {
                 .center(),
             expected
         );
-        assert!(!app.handle_file_action(FileAction::SaveAs, |_, _| Some(second.0.clone())));
+        assert!(
+            !app.handle_file_action(FileAction::SaveAs, |_, _| Some(second.0.with_extension("")))
+        );
         assert_eq!(app.params_path.as_ref(), Some(&second.0));
         for action in [FileAction::Open, FileAction::SaveAs] {
             assert!(!app.handle_file_action(action, |_, _| None));
             assert_eq!(app.params_path.as_ref(), Some(&second.0));
         }
-        assert!(!app.handle_file_action(FileAction::Open, |_, _| Some(
-            first.0.join("missing.params")
-        )));
+        assert!(!app.handle_file_action(FileAction::Open, |_, _| Some(first.0.join("missing.hf"))));
         assert!(app.file_error.is_some());
         assert_eq!(app.params_path.as_ref(), Some(&second.0));
         assert!(!app.handle_file_action(FileAction::SaveAs, |_, _| Some(
-            first.0.join("unwritable.params")
+            first.0.join("unwritable.hf")
         )));
         assert!(app.file_error.is_some());
         assert_eq!(app.params_path.as_ref(), Some(&second.0));

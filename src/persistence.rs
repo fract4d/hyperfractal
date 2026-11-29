@@ -218,7 +218,7 @@ mod tests {
             .with_function(selection.definition.function_parameters()[0].id, "cos")
             .unwrap();
         let spec = RenderSpec::new(19, 11, [1.25, -0.5], 0.75, 77, changed).unwrap();
-        let file = TestFile::new("params");
+        let file = TestFile::new("hf");
         save_params(&file.0, &spec).unwrap();
         let loaded = load_params(&file.0, &crate::formula::SearchPath::default()).unwrap();
         assert_eq!(
@@ -263,7 +263,7 @@ mod tests {
 
     #[test]
     fn failed_writes_do_not_replace_existing_files() {
-        let file = TestFile::new("params");
+        let file = TestFile::new("hf");
         fs::write(&file.0, b"original").unwrap();
         assert!(write_atomic(&file.0, |output| {
             output.write_all(b"partial")?;
@@ -276,7 +276,7 @@ mod tests {
     #[test]
     fn saving_does_not_turn_legacy_source_defaults_into_invalid_overrides() {
         let formula = TestFile::new("frm");
-        let params = TestFile::new("params");
+        let params = TestFile::new("hf");
         fs::write(&formula.0, "LegacyDefault {\nloop:\nz=#pixel\nbailout:\nfalse\ndefault:\nfloat param threshold\n default=0\n min=1\nendparam\n}\n").unwrap();
         let selection = crate::formula::Library::load(&formula.0)
             .unwrap()

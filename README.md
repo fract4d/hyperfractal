@@ -7,12 +7,12 @@ Run `cargo run --release` to open the Mandelbrot image in a desktop window.
 Startup searches for `gf4d.frm` and selects its `Mandelbrot` entry. The default
 formula search directory is `formulas`, relative to the working directory, so
 running from the repository root finds the supplied library.
-Pass a JSON parameter file to choose the initial view:
+Pass a JSON parameter file (`.hf`) to choose the initial view:
 
 ```text
-hyperfractal foo.params
-hyperfractal foo.params --render foo.png
-cargo run --release -- foo.params --render foo.png
+hyperfractal foo.hf
+hyperfractal foo.hf --render foo.png
+cargo run --release -- foo.hf --render foo.png
 ```
 
 `--render` renders with the same CPU JIT kernels and palette, saves a complete RGBA
@@ -23,7 +23,10 @@ reported on stderr with a nonzero exit status. Use `--help` for command usage.
 Viewer render-completion timing messages are silent by default; add `--debug`
 to enable them. Errors are always reported, and the PNG save confirmation is unchanged.
 
-Example `foo.params`:
+The `.hf` extension is the parameter-file convention; existing `.params` files
+remain readable. The JSON format is unchanged.
+
+Example `foo.hf`:
 
 ```json
 {
@@ -51,10 +54,10 @@ bounds finite, width positive, and iterations a positive signed 32-bit integer.
 Completed tiles appear while background workers calculate the remaining image.
 The top **File** menu provides:
 
-- **Open...**: load a `.params` file, including its view and formula bindings.
+- **Open...**: load a `.hf` file, including its view and formula bindings.
 - **Save**: write the current settings to the open parameter file, or prompt for
   a filename if there is none.
-- **Save As...**: save to another `.params` file and make it the current file.
+- **Save As...**: save to another `.hf` file and make it the current file.
 - **Save Image...**: export the completed current image as a PNG; enabled once
   rendering finishes.
 - **Exit**: close the viewer and cancel/join its workers.
@@ -332,7 +335,7 @@ The default search path is `formulas`, relative to the working directory.
 Repeat `--formula-path DIR` to replace it with an explicit ordered list:
 
 ```text
-hyperfractal foo.params --formula-path custom --formula-path formulas
+hyperfractal foo.hf --formula-path custom --formula-path formulas
 hyperfractal --formula-path C:\path\to\formulas
 ```
 
@@ -390,8 +393,8 @@ controls, kernel reuse, live function/value replacement, cancellation, and shutd
 For example:
 
 ```text
-cargo run -- tests\fixtures\formula_functions.params --render formula.png
-cargo run -- tests\fixtures\formula_mandelbrot.params
+cargo run -- tests\fixtures\formula_functions.hf --render formula.png
+cargo run -- tests\fixtures\formula_mandelbrot.hf
 ```
 
 Python is needed only for regeneration, not building or running the Rust compiler.
@@ -409,8 +412,8 @@ report the first differing pixel's coordinates and RGBA values.
 Only update reference images after reviewing an intentional rendering change:
 
 ```text
-cargo run --release -- tests\fixtures\default_mandelbrot.params --render tests\fixtures\default_mandelbrot.png
-cargo run --release -- tests\fixtures\zoomed_burning_ship.params --render tests\fixtures\zoomed_burning_ship.png
+cargo run --release -- tests\fixtures\default_mandelbrot.hf --render tests\fixtures\default_mandelbrot.png
+cargo run --release -- tests\fixtures\zoomed_burning_ship.hf --render tests\fixtures\zoomed_burning_ship.png
 ```
 
 ## Cranelift JIT

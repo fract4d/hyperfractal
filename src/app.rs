@@ -192,7 +192,7 @@ impl FractalApp {
         if !ui.combo_simple_string("##Fractal", &mut selected, &names) {
             return false;
         }
-        self.queue_formula(library.select(
+        self.queue_formula_defaults(library.select(
             names[selected],
             &Default::default(),
             &Default::default(),
@@ -205,7 +205,27 @@ impl FractalApp {
     }
 
     fn queue_formula(&mut self, selection: io::Result<crate::formula::Selection>) -> bool {
-        match selection.map(|selection| self.spec.clone().with_formula(selection)) {
+        self.queue_spec(selection.map(|selection| self.spec.clone().with_formula(selection)))
+    }
+
+    fn queue_formula_defaults(&mut self, selection: io::Result<crate::formula::Selection>) -> bool {
+        self.queue_spec(selection.and_then(|selection| self.spec.reset_for_formula(selection)))
+    }
+
+    fn reset_on_home(&mut self, ui: &Ui) -> bool {
+        if !ui.is_key_pressed_with_repeat(Key::Home, false) {
+            return false;
+        }
+        let selection = self
+            .last_formula
+            .as_ref()
+            .unwrap_or(self.spec.formula())
+            .clone();
+        self.queue_formula_defaults(Ok(selection))
+    }
+
+    fn queue_spec(&mut self, spec: io::Result<RenderSpec>) -> bool {
+        match spec {
             Ok(spec) => {
                 self.last_formula = Some(spec.formula().clone());
                 self.formula_library = self
@@ -233,7 +253,7 @@ impl FractalApp {
                 let entry = library.entries()[0].to_owned();
                 let selection = library.select(&entry, &Default::default(), &Default::default());
                 self.formula_library = Some(library);
-                self.queue_formula(selection)
+                self.queue_formula_defaults(selection)
             }
             Err(error) => {
                 self.control_error(error);
@@ -274,7 +294,7 @@ impl FractalApp {
                 .unwrap_or(0);
             let use_entry = ui.button("Use entry");
             if use_entry {
-                changed |= self.queue_formula(library.select(
+                changed |= self.queue_formula_defaults(library.select(
                     entries[selected],
                     &Default::default(),
                     &Default::default(),
@@ -453,13 +473,14 @@ impl FractalApp {
                     ui.text_wrapped(error.to_string());
                 } else {
                     changed = self.formula_controls(ui, pick_file);
+                    changed |= self.reset_on_home(ui);
                     ui.separator();
                     let accepted = self.image.as_ref().map_or(0, CpuImage::accepted);
                     let total = self.spec.tile_count();
                     let status = if self.restoring.is_some() { "Restoring GPU image" }
                         else if self.completed_after.is_some() { "Complete" }
                         else if self.image.is_none() { "Preparing" } else { "Rendering" };
-                    ui.text_wrapped(format!("{status}: {accepted}/{total} tiles | {} x {} | {} scalar formula JIT workers | R: restart",
+                    ui.text_wrapped(format!("{status}: {accepted}/{total} tiles | {} x {} | {} scalar formula JIT workers | R: restart | Home: defaults",
                         self.spec.width(), self.spec.height(), self.workers));
                     ui.text_wrapped(format!("Image update {} KiB / {:.2} ms (max {:.2} ms)",
                         self.update_bytes / 1024, self.update_ms, self.max_update_ms));
@@ -1074,6 +1095,15 @@ mod tests {
         assert_eq!(app.spec.formula().function(warp), "sin");
         let pending = app.pending_spec.take().unwrap();
         assert_eq!(pending.formula().function(warp), "cos");
+        assert_eq!(
+            pending.formula_context().center,
+            app.spec.formula_context().center
+        );
+        assert_eq!(
+            pending.formula_context().magnification,
+            app.spec.formula_context().magnification
+        );
+        assert_eq!(pending.formula_context().maxiter, 200);
         assert!(Arc::ptr_eq(&definition, &pending.formula().definition));
         let zoomed = pending.zoom_at([0.25, 0.75], 0.5).unwrap();
         assert!(Arc::ptr_eq(&definition, &zoomed.formula().definition));
@@ -1134,7 +1164,10 @@ mod tests {
                 ui.text_line_height_with_spacing(),
             )
         }
-        for expected in ["Spin", "Dynamic"] {
+        for (expected, expected_center, magnification, maxiter) in [
+            ("Spin", [-1.25, 0.5], 2.0, 31),
+            ("Dynamic", [1.5, -0.25], 1.75, 73),
+        ] {
             let index = app
                 .formula_library
                 .as_ref()
@@ -1181,9 +1214,80 @@ mod tests {
             assert_eq!(pending.formula().definition.name(), expected);
             assert_eq!(pending.width(), 137);
             assert_eq!(pending.height(), 79);
+            assert_eq!(pending.formula_context().center, expected_center);
+            assert_eq!(pending.formula_context().magnification, magnification);
+            assert_eq!(pending.formula_context().maxiter, maxiter);
             app.spec = pending;
             assert!(!draw(context.frame(), &mut app).0);
             let _ = context.render_legacy();
+        }
+    }
+
+    #[test]
+    fn home_restores_current_formula_defaults_and_does_not_repeat_while_held() {
+        let _guard = IMGUI_TEST_LOCK.lock().unwrap();
+        let selection = crate::formula::fixture_library()
+            .select("Dynamic", &Default::default(), &Default::default())
+            .unwrap();
+        let definition = Arc::clone(&selection.definition);
+        let scale = definition
+            .parameters()
+            .iter()
+            .find(|p| p.name == "@scale")
+            .unwrap()
+            .id;
+        let warp = definition.function_parameters()[0].id;
+        let changed = selection
+            .with_value(scale, Constant::Float(2.0))
+            .unwrap()
+            .with_function(warp, "cos")
+            .unwrap();
+        let mut app = FractalApp::new(
+            test_spec(137, 79, [3.0, -2.0], 0.1, 200)
+                .unwrap()
+                .with_formula(changed),
+            false,
+        );
+        let mut context = dear_app::imgui::Context::create();
+        context.set_ini_filename::<PathBuf>(None).unwrap();
+        context.io_mut().set_display_size([800.0, 600.0]);
+        context.io_mut().set_delta_time(1.0 / 60.0);
+        context.io_mut().set_config_input_trickle_event_queue(false);
+        context
+            .font_atlas()
+            .try_claim_legacy_renderer()
+            .unwrap()
+            .build();
+        context.io_mut().add_key_event(Key::Home, true);
+        for expected_changed in [true, false] {
+            let ui = context.frame();
+            ui.window("Home test")
+                .position([0.0, 0.0], Condition::Always)
+                .size([800.0, 600.0], Condition::Always)
+                .build(|| {
+                    let (navigation, changed) =
+                        app.draw_panels(ui, |size| ui.dummy(size), |_| None);
+                    assert_eq!(changed, expected_changed);
+                    assert!(navigation.is_none());
+                });
+            let _ = context.render_legacy();
+            if expected_changed {
+                assert_eq!(app.spec.formula_context().center, [3.0, -2.0]);
+                let reset = app.pending_spec.take().unwrap();
+                assert_eq!((reset.width(), reset.height()), (137, 79));
+                assert_eq!(reset.formula_context().center, [1.5, -0.25]);
+                assert_eq!(reset.formula_context().magnification, 1.75);
+                assert_eq!(reset.formula_context().maxiter, 73);
+                assert_eq!(
+                    reset.formula().value(&definition.parameters()[scale.0]),
+                    &Constant::Float(1.0)
+                );
+                assert_eq!(reset.formula().function(warp), "sin");
+                assert!(Arc::ptr_eq(&definition, &reset.formula().definition));
+                app.spec = reset;
+            } else {
+                assert!(app.pending_spec.is_none());
+            }
         }
     }
 

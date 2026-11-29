@@ -52,8 +52,11 @@ Completed tiles appear while background workers calculate the remaining image.
 Press **R** to cancel the current calculation and restart it. The window remains
 interactive during rendering; resizing scales the image without recalculating it.
 Use the **Fractal** drop-down to choose **Mandelbrot** or **Burning Ship**. Switching
-retains the current bounds and iteration limit, cancels the old generation, and
-clears the image for the new render. Zooming and restarting retain the selection.
+resets the center, view span, iteration limit, parameter values, and function
+choices to the selected formula's defaults, cancels the old generation, and
+clears the image for the new render. Press **Home** for the same reset on the
+current formula. Pixel resolution is retained. Zooming and restarting retain
+the selection and current settings.
 Click within the image with the left mouse button to recenter on that point and
 zoom in 2x on release, or with the right button to recenter and zoom out 2x.
 Left-click and drag to draw a selection rectangle anchored at the initial click.
@@ -333,6 +336,11 @@ Cancelling keeps the current view and settings. Choose a **Fractal** entry or cl
 function values, with labels above the fields and hint/bounds tooltips.
 The **Fractal** menu lists the selected library's entries, including Mandelbrot
 and Burning Ship in `gf4d.frm`.
+Switching entries, choosing a file, **Use entry**, and **Home** all restore defaults.
+View defaults honor `center`/`xycenter`, `xcenter`, `ycenter`, `magn`/`magnitude`
+(horizontal span), and `maxiter`. Missing settings use center `[-0.5, 0]`,
+span `3.5`, and 1000 iterations. Invalid defaults are reported without replacing
+the current view. Editing individual controls retains the current view.
 Invalid edits are logged and shown without replacing the current view.
 
 Libraries are parsed once per explicit load; analyzed entries are cached and

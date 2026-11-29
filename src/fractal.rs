@@ -142,7 +142,76 @@ impl RenderSpec {
     }
 
     pub fn default_view(formula: crate::formula::Selection) -> io::Result<Self> {
-        Self::new(1024, 768, [-0.5, 0.0], 3.5, 1000, formula)
+        Self::from_defaults(1024, 768, formula)
+    }
+
+    pub(crate) fn reset_for_formula(&self, formula: crate::formula::Selection) -> io::Result<Self> {
+        let formula = formula.library.select(
+            formula.definition.name(),
+            &Default::default(),
+            &Default::default(),
+        )?;
+        Self::from_defaults(self.width, self.height, formula)
+    }
+
+    fn from_defaults(
+        width: u32,
+        height: u32,
+        formula: crate::formula::Selection,
+    ) -> io::Result<Self> {
+        use hyperfractal::compiler::typed::Constant;
+
+        let defaults = &formula.definition.metadata().defaults;
+        let number = |name: &str, fallback: f64| match defaults.get(name) {
+            None => Ok(fallback),
+            Some(Constant::Float(value)) => Ok(*value),
+            Some(Constant::Int(value)) => Ok(f64::from(*value)),
+            Some(_) => Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "Formula '{}' default '{name}' must be numeric",
+                    formula.definition.name()
+                ),
+            )),
+        };
+        let mut center = match defaults.get("xycenter").or_else(|| defaults.get("center")) {
+            None => [-0.5, 0.0],
+            Some(Constant::Complex(value)) => *value,
+            Some(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!(
+                        "Formula '{}' default center must be a complex pair",
+                        formula.definition.name()
+                    ),
+                ))
+            }
+        };
+        center[0] = number("xcenter", center[0])?;
+        center[1] = number("ycenter", center[1])?;
+        let span = number(
+            if defaults.contains_key("magn") {
+                "magn"
+            } else {
+                "magnitude"
+            },
+            3.5,
+        )?;
+        let iterations = number("maxiter", 1000.0)?;
+        if !iterations.is_finite()
+            || iterations.fract() != 0.0
+            || iterations < 1.0
+            || iterations > f64::from(i32::MAX)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "Formula '{}' default 'maxiter' must be a positive signed 32-bit integer",
+                    formula.definition.name()
+                ),
+            ));
+        }
+        Self::new(width, height, center, span, iterations as u32, formula)
     }
 
     pub fn width(&self) -> u32 {
@@ -306,7 +375,7 @@ mod tests {
     use crate::escape::escape4 as native_escape4;
 
     #[test]
-    fn switching_fractals_preserves_the_view_and_zoom_keeps_the_choice() {
+    fn replacing_formula_snapshots_preserves_the_view_and_zoom_keeps_the_choice() {
         let original = test_spec(137, 79, [-1.5, -0.5], 1.25, 200).unwrap();
         let ship = original.clone().with_formula(
             crate::formula::standard_library()
@@ -343,6 +412,69 @@ mod tests {
         );
         assert_eq!(zoomed.span, original.span * 0.5);
         assert_eq!(original.formula().definition.name(), "Mandelbrot");
+    }
+
+    #[test]
+    fn resetting_a_formula_restores_view_and_binding_defaults_without_changing_resolution() {
+        use hyperfractal::compiler::typed::Constant;
+
+        let ship = crate::formula::standard_library()
+            .select("Burning Ship", &Default::default(), &Default::default())
+            .unwrap();
+        let bailout = ship
+            .definition
+            .parameters()
+            .iter()
+            .find(|parameter| parameter.name == "@bailout")
+            .unwrap()
+            .id;
+        let bailfunc = ship
+            .definition
+            .function_parameters()
+            .iter()
+            .find(|parameter| parameter.name == "@bailfunc")
+            .unwrap()
+            .id;
+        let changed = ship
+            .with_value(bailout, Constant::Float(8.0))
+            .unwrap()
+            .with_function(bailfunc, "real")
+            .unwrap();
+        let original = test_spec(137, 79, [3.0, -2.0], 0.1, 200)
+            .unwrap()
+            .with_formula(changed);
+        let reset = original
+            .reset_for_formula(original.formula().clone())
+            .unwrap();
+        assert_eq!((reset.width, reset.height), (137, 79));
+        assert_eq!(reset.center, [-0.5, -0.5]);
+        assert_eq!(reset.span, 3.5);
+        assert_eq!(reset.iterations, 1000);
+        assert_eq!(
+            reset
+                .formula()
+                .value(&ship.definition.parameters()[bailout.0]),
+            &Constant::Float(4.0)
+        );
+        assert_eq!(reset.formula().function(bailfunc), "cmag");
+        assert!(std::sync::Arc::ptr_eq(
+            &ship.definition,
+            &reset.formula().definition
+        ));
+        assert_eq!(original.center, [3.0, -2.0]);
+        assert_eq!(original.span, 0.1);
+    }
+
+    #[test]
+    fn invalid_formula_view_defaults_are_errors_not_fallbacks() {
+        let invalid = crate::formula::fixture_library()
+            .select("InvalidView", &Default::default(), &Default::default())
+            .unwrap();
+        let original = test_spec(137, 79, [3.0, -2.0], 0.1, 200).unwrap();
+        assert_eq!(
+            original.reset_for_formula(invalid).unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
     }
 
     #[test]

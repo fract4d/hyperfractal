@@ -11,6 +11,9 @@ final:
         #inside=true
     endif
 default:
+    xycenter=(1.5,-0.25)
+    magnitude=2.0
+    maxiter=73
     float param scale
         caption="Scale"
         hint="Scale the selected function's output"
@@ -54,6 +57,10 @@ init:
 bailout:
     false
 default:
+    xcenter=-1.25
+    ycenter=0.5
+    magn=1.75
+    maxiter=31
     bool param spin
         default=true
     endparam
@@ -81,4 +88,11 @@ bailout:
     false
 final:
     #numiter=-1
+}
+
+InvalidView {
+bailout:
+    false
+default:
+    magnitude=0
 }

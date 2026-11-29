@@ -3,6 +3,8 @@ HyperFractal is a fractal viewing program designed to draw beautiful images of t
 Mandelbrot set and many others. You can write your own funtions which will be compiled
 on the fly to native code for your computer. 
 
+![Default HyperFractal UI showing Mandelbrot and formula controls](images/default-ui.png)
+
 ## Status
 Pre-Alpha. Anything may change without notice, most everything contains bugs, and 
 a lot of functionality is missing.

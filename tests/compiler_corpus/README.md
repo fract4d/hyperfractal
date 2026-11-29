@@ -46,6 +46,7 @@ python tools\export_compiler_corpus.py C:\path\to\gnofract4d --check
 python -m unittest tools.test_export_compiler_corpus
 cargo test --test compiler_corpus
 cargo test --test formula_frontend
+cargo test --test formula_semantics
 ```
 
 `--check` is the default and does not modify checked-in fixtures. It reimports the
@@ -60,6 +61,22 @@ parser against these fixtures. It checks full normalized syntax for migrated
 cases and every library entry's name, line, sections, and syntax feature counts.
 Legacy-discarded file-level text is reported as Rust warnings; formula-local
 syntax errors invalidate that formula and do not prevent recovering later entries.
+The phase-3 semantic test runs actual Rust analysis: all 532 successful libraries
+match parameter/function schemas and normalized warning facts, and `OrbitTrace`
+retains its unknown-function diagnostic. It also checks all 174 parse-valid migrated
+semantic inputs (148 legacy successes and 26 diagnostics), every conversion and
+ordered overload, typed-tree consistency, and parameter/function binding validation.
+Warning messages/counts are compared independently of diagnostic ordering and
+legacy synthetic line numbers; Rust diagnostics use original-source locations.
+Migrated error cases check outcomes and meaningful source lines, not legacy
+temporary names or canonical control-flow IR shape.
+
+Production builtin signature data is generated independently of these fixtures:
+
+```text
+python tools\export_builtin_registry.py C:\path\to\gnofract4d
+python tools\export_builtin_registry.py C:\path\to\gnofract4d --update
+```
 
 For an intentional compatibility change:
 
@@ -95,9 +112,18 @@ The migrated `repeat/until` parser case also includes an independent analysis
 probe documenting the legacy semantic gap. A `global` section can be translated,
 but the legacy default C execution template does not interpolate it; its runtime
 behavior must not be inferred from C-generation success.
+Rust analysis preserves typed repeat/global structures but explicitly rejects their
+core lowering. Hyper/color/resource/array operations and randomness are likewise
+retained with unsupported-execution diagnostics. Large integer literals, including
+the legacy `testReallyBigInt` input, retain their spelling and semantic structure but
+cannot execute in the initial signed-32-bit backend. No lossy truncation is performed.
+Legacy `default=#center` produces a `null` constant GUI default; Rust preserves
+this as an unavailable constant plus a typed initializer and requires an explicit
+value when binding. Image calls with two scalar coordinates preserve both coordinates
+in a complex constructor; image execution itself remains deferred.
 
-Later Rust stages should compare actual preprocessing, syntax, analysis, and
-specialized backend results against these expectations. Do not treat fixture
+Later Rust stages should compare specialized backend results against these
+expectations as well. Do not treat fixture
 consistency tests as a substitute for running that implementation. Function
 parameters remain symbolic in analysis; selecting another standard-library
 implementation regenerates specialized code without reparsing the source.

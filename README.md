@@ -181,9 +181,58 @@ while constructing trees, including long operator chains, not only parentheses.
 Run `cargo test --test formula_frontend` for migrated preprocessing/token/syntax
 cases, all 533 library entries, recovery, source maps, and limit-boundary checks.
 
-This stage does **not** resolve names/types, build a GUI parameter schema, generate
-Cranelift code, or add user-formula rendering to the CLI/viewer. Those remain later
-stages; the two built-in fractals and existing JSON parameter files are unchanged.
+Parsing alone does not resolve names/types or imply executable support.
+
+### Formula semantic analysis (phase 3)
+
+`compiler::analyze(&formula, &output.source, FormulaKind::Orbit)` produces an owned,
+reusable `typed::Definition`; use `Coloring`, `Transform`, or `Gradient` for those
+formula kinds. Syntax/semantic errors return diagnostics (the first semantic error
+followed by warnings accumulated before it). Successful definitions expose warnings,
+typed sections, resolved symbols, and GUI parameter/function descriptors.
+
+Analysis normalizes Fractint sections, uses case-insensitive names and aliases,
+and preserves formula-wide zero-initialized locals, assignment values, RHS-first
+assignment evaluation, writable components, and short-circuit control flow.
+Conversions are explicit in the typed tree; overload selection uses the first
+compatible signature, not the closest match. Captions, hints, headings, symmetry,
+and switch settings remain metadata rather than executable statements.
+
+Function calls retain stable function-parameter IDs. `definition.default_bindings()`
+creates separate values and builtin choices; `bindings.set_function(id, "cos")`
+validates the established signature without reparsing or changing the definition.
+Compatible source-default implementations retain any argument promotions explicitly
+in their `FunctionBinding`; GUI replacement choices match the signature exactly.
+`set_value` checks types, finite numeric values, enum indices, and scalar min/max
+bounds. Source defaults remain unchanged, including RGB triplets. Legacy builtin
+defaults such as `default=#center` have no constant GUI value: these are represented
+explicitly as `Constant::Unavailable`, with their typed initializer retained.
+Supply their values through `definition.bindings_with(&[(id, value)], &[])`.
+This API also accepts function-choice overrides when a legacy default does not
+implement its declared signature.
+
+The model retains every legacy logical type. `check_core_support` on a definition
+and its bindings reports unsupported executable features instead of silently
+lowering them. Core lowering strategies cover bool, signed 32-bit int, float64,
+and complex; hyper/color/resources/arrays, randomness, repeat/until, and nonempty
+global execution remain deferred. Wider integer literals are preserved but flagged
+as unsupported, never truncated. Selected function implementations are also checked.
+These checks are **not** JIT compilation or a guarantee of a renderable orbit ABI.
+
+Run `cargo test --test formula_semantics` for all 533 library outcomes, GUI schemas,
+warning facts, 174 migrated semantic inputs, ordered overloads/conversions, typed-tree
+invariants, and binding edge cases. Builtin signatures and lowering strategies live
+in one production registry, not runtime test fixtures. Its generated signature data
+can be checked or refreshed with:
+
+```text
+python tools\export_builtin_registry.py C:\path\to\gnofract4d
+python tools\export_builtin_registry.py C:\path\to\gnofract4d --update
+```
+
+Python is needed only for regeneration, not building or running the Rust compiler.
+Cranelift generation and user-formula CLI/viewer rendering remain later phases;
+the two built-in fractals and existing JSON parameter files are unchanged.
 
 ### Image regression fixtures
 

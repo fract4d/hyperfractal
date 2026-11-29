@@ -1,0 +1,175 @@
+use crate::compiler::syntax::*;
+use crate::compiler::source::{PreprocessedSource, Limits, Diagnostic, Span};
+use crate::compiler::lexer::{Token, TypeToken};
+use crate::compiler::parser::{expression, statement, binary, number, recover_statement, recover_setting};
+
+grammar(source: &PreprocessedSource, limits: &Limits, errors: &mut Vec<Diagnostic>);
+
+extern {
+    type Location = usize;
+    type Error = Diagnostic;
+    enum Token {
+        "number" => Token::Number(<String>),
+        "imaginary" => Token::Imaginary(<String>),
+        "id" => Token::Identifier(<String>),
+        "string" => Token::String(<String>),
+        "boolean" => Token::Boolean(<String>),
+        "type" => Token::Type(<TypeToken>),
+        "+" => Token::Plus, "-" => Token::Minus, "*" => Token::Times,
+        "/" => Token::Divide, "%" => Token::Mod, "^" => Token::Power,
+        "(" => Token::LeftParen, ")" => Token::RightParen,
+        "[" => Token::LeftArray, "]" => Token::RightArray,
+        "|" => Token::Magnitude, "!" => Token::Not,
+        "||" => Token::Or, "&&" => Token::And,
+        "==" => Token::Equal, "!=" => Token::NotEqual,
+        "<" => Token::Less, "<=" => Token::LessEqual,
+        ">" => Token::Greater, ">=" => Token::GreaterEqual,
+        "=" => Token::Assign, "," => Token::Comma, "newline" => Token::Newline,
+        "if" => Token::If, "else" => Token::Else, "elseif" => Token::ElseIf, "endif" => Token::EndIf,
+        "while" => Token::While, "endwhile" => Token::EndWhile,
+        "repeat" => Token::Repeat, "until" => Token::Until,
+        "param" => Token::Param, "endparam" => Token::EndParam,
+        "func" => Token::Func, "endfunc" => Token::EndFunc,
+        "heading" => Token::Heading, "endheading" => Token::EndHeading,
+    }
+}
+
+Separator: () = { "," => (), "newline" => () };
+
+pub Statements: Vec<Statement> =
+    <head:Statement?> <tail:(Separator <Statement?>)*> => head.into_iter().chain(tail.into_iter().flatten()).collect();
+
+Statement: Statement = {
+    <expr:Expr> =>? {
+        let span=expr.span;
+        statement(StatementKind::Expression(expr), span, source, limits)
+    },
+    <l:@L> <ty:"type"> <name:"id"> <r:@R> =>?
+        statement(StatementKind::Declaration { datatype: ty.datatype, name, initializer: None }, Span { start:l, end:r }, source, limits),
+    <l:@L> <ty:"type"> <name:"id"> "=" <init:Statement> <r:@R> =>?
+        statement(StatementKind::Declaration { datatype: ty.datatype, name, initializer: Some(Box::new(init)) }, Span { start:l, end:r }, source, limits),
+    <l:@L> <ty:"type"> <name:"id"> "[" <dims:Arguments> "]" <r:@R> =>?
+        statement(StatementKind::ArrayDeclaration { datatype: ty.datatype, name, dimensions:dims }, Span { start:l, end:r }, source, limits),
+    <l:@L> "if" <body:IfBody> "endif" <r:@R> =>? statement(body, Span { start:l, end:r }, source, limits),
+    <l:@L> "while" <condition:Expr> Separator <body:Statements> "endwhile" <r:@R> =>?
+        statement(StatementKind::While { condition, body }, Span { start:l, end:r }, source, limits),
+    <l:@L> "repeat" <body:Statements> "until" <condition:Expr> <r:@R> =>?
+        statement(StatementKind::Repeat { condition, body }, Span { start:l, end:r }, source, limits),
+    <error:!> => recover_statement(error, source, errors),
+};
+
+IfBody: StatementKind = <condition:Expr> Separator <then_body:Statements> <else_body:ElseBody?> =>
+    StatementKind::If { condition, then_body, else_body };
+
+ElseBody: Vec<Statement> = {
+    "else" <Statements>,
+    <l:@L> "elseif" <body:IfBody> <r:@R> =>? statement(body, Span {start:l, end:r}, source, limits).map(|s| vec![s]),
+};
+
+pub Settings: Vec<Setting> =
+    <head:Setting?> <tail:(Separator <Setting?>)*> => head.into_iter().chain(tail.into_iter().flatten()).collect();
+
+Setting: Setting = {
+    ValueSetting,
+    <l:@L> "param" <name:"id"> <settings:Settings> "endparam" <r:@R> =>
+        Setting { span:Span {start:l,end:r}, kind:SettingKind::Parameter { name, datatype:None, settings } },
+    <l:@L> <ty:"type"> "param" <name:"id"> <settings:Settings> "endparam" <r:@R> =>
+        Setting { span:Span {start:l,end:r}, kind:SettingKind::Parameter { name, datatype:Some(ty.datatype), settings } },
+    <l:@L> "func" <name:"id"> <settings:Settings> "endfunc" <r:@R> =>
+        Setting { span:Span {start:l,end:r}, kind:SettingKind::Function { name, datatype:Datatype::Complex, settings } },
+    <l:@L> <ty:"type"> "func" <name:"id"> <settings:Settings> "endfunc" <r:@R> =>
+        Setting { span:Span {start:l,end:r}, kind:SettingKind::Function { name, datatype:ty.datatype, settings } },
+    <l:@L> "heading" <settings:Settings> "endheading" <r:@R> =>
+        Setting { span:Span {start:l,end:r}, kind:SettingKind::Heading(settings) },
+    <error:!> => recover_setting(error, source, errors),
+};
+
+ValueSetting: Setting = {
+    <l:@L> <name:"id"> "=" <value:Expr> <r:@R> =>
+        Setting { span:Span {start:l,end:r}, kind:SettingKind::Value { name, value } },
+    <l:@L> <name:"id"> "=" <ty:"type"> <r:@R> =>
+        Setting { span:Span {start:l,end:r}, kind:SettingKind::Type { name, datatype:ty.datatype } },
+};
+
+pub Parameters: Vec<Setting> = <items:ParameterItem*> => items.into_iter().flatten().collect();
+ParameterItem: Option<Setting> = {
+    "newline" => None,
+    ValueSetting => Some(<>),
+    <l:@L> <ty:"type"> "=" <value:Expr> <r:@R> =>
+        Some(Setting { span:Span {start:l,end:r}, kind:SettingKind::Value { name:ty.spelling, value } }),
+    <l:@L> "repeat" <word_end:@R> "=" <value:Expr> <r:@R> =>
+        Some(Setting { span:Span {start:l,end:r}, kind:SettingKind::Value { name:source.text[l..word_end].into(), value } }),
+    <error:!> => Some(recover_setting(error, source, errors)),
+};
+
+Expr: Expression = {
+    <left:Lvalue> "=" <right:Expr> =>? {
+        let span = Span {start:left.span.start,end:right.span.end};
+        expression(ExpressionKind::Assignment(Box::new(left),Box::new(right)),span,source,limits)
+    },
+    Bool,
+};
+Bool: Expression = {
+    Compare,
+    <left:Bool> "||" <right:Compare> =>? binary(left,BinaryOperator::Or,right,source,limits),
+    <left:Bool> "&&" <right:Compare> =>? binary(left,BinaryOperator::And,right,source,limits),
+};
+Compare: Expression = {
+    Sum,
+    <left:Compare> <op:Comparison> <right:Sum> =>? binary(left,op,right,source,limits),
+};
+Comparison: BinaryOperator = {
+    "==" => BinaryOperator::Equal, "!=" => BinaryOperator::NotEqual,
+    "<" => BinaryOperator::Less, "<=" => BinaryOperator::LessEqual,
+    ">" => BinaryOperator::Greater, ">=" => BinaryOperator::GreaterEqual,
+};
+Sum: Expression = {
+    Product,
+    <left:Sum> "+" <right:Product> =>? binary(left,BinaryOperator::Add,right,source,limits),
+    <left:Sum> "-" <right:Product> =>? binary(left,BinaryOperator::Subtract,right,source,limits),
+};
+Product: Expression = {
+    Power,
+    <left:Product> "*" <right:Power> =>? binary(left,BinaryOperator::Multiply,right,source,limits),
+    <left:Product> "/" <right:Power> =>? binary(left,BinaryOperator::Divide,right,source,limits),
+    <left:Product> "%" <right:Power> =>? binary(left,BinaryOperator::Remainder,right,source,limits),
+};
+Power: Expression = {
+    Atom,
+    <left:Atom> "^" <right:Power> =>? binary(left,BinaryOperator::Power,right,source,limits),
+    <l:@L> "-" <child:Power> <r:@R> =>? expression(ExpressionKind::Unary(UnaryOperator::Negate,Box::new(child)),Span {start:l,end:r},source,limits),
+    <l:@L> "+" <child:Power> <r:@R> => {
+        let mut child=child;
+        child.span=Span {start:l,end:r};
+        child
+    },
+    <l:@L> "!" <child:Power> <r:@R> =>? expression(ExpressionKind::Unary(UnaryOperator::Not,Box::new(child)),Span {start:l,end:r},source,limits),
+};
+Atom: Expression = {
+    Lvalue,
+    <l:@L> <name:"id"> "(" ")" <r:@R> =>? expression(ExpressionKind::Call {name,arguments:vec![]},Span {start:l,end:r},source,limits),
+    <l:@L> <value:"number"> <r:@R> =>? expression(ExpressionKind::Literal(number(value)),Span {start:l,end:r},source,limits),
+    <l:@L> <value:"boolean"> <r:@R> =>? expression(ExpressionKind::Literal(Literal::Bool(matches!(value.to_ascii_lowercase().as_str(),"yes"|"true"))),Span {start:l,end:r},source,limits),
+    <l:@L> <head:"string"> <tail:"string"*> <r:@R> =>? expression(ExpressionKind::Literal(Literal::Strings(std::iter::once(head).chain(tail).collect())),Span {start:l,end:r},source,limits),
+    <l:@L> <value:"imaginary"> <r:@R> =>? {
+        let span=Span {start:l,end:r};
+        let real=expression(ExpressionKind::Literal(Literal::Float("0.0".into())),span,source,limits)?;
+        let imaginary=expression(ExpressionKind::Literal(number(value)),span,source,limits)?;
+        expression(ExpressionKind::Complex(Box::new(real),Box::new(imaginary)),span,source,limits)
+    },
+    <l:@L> "(" <value:Expr> ")" <r:@R> => {
+        let mut value=value;
+        value.span=Span {start:l,end:r};
+        value
+    },
+    <l:@L> "(" <real:Expr> "," <imag:Expr> ")" <r:@R> =>? expression(ExpressionKind::Complex(Box::new(real),Box::new(imag)),Span {start:l,end:r},source,limits),
+    <l:@L> "(" <a:Expr> "," <b:Expr> "," <c:Expr> "," <d:Expr> ")" <r:@R> =>? expression(ExpressionKind::Call {name:"hyper".into(),arguments:vec![a,b,c,d]},Span {start:l,end:r},source,limits),
+    <l:@L> <ty:"type"> "(" <arguments:Arguments> ")" <r:@R> =>? expression(ExpressionKind::Call {name:ty.spelling,arguments},Span {start:l,end:r},source,limits),
+    <l:@L> "|" <child:Expr> "|" <r:@R> =>? expression(ExpressionKind::Unary(UnaryOperator::SquaredMagnitude,Box::new(child)),Span {start:l,end:r},source,limits),
+};
+Lvalue: Expression = {
+    <l:@L> <name:"id"> <r:@R> =>? expression(ExpressionKind::Identifier(name),Span {start:l,end:r},source,limits),
+    <l:@L> <name:"id"> "(" <arguments:Arguments> ")" <r:@R> =>? expression(ExpressionKind::Call {name,arguments},Span {start:l,end:r},source,limits),
+    <l:@L> <name:"id"> "[" <indices:Arguments> "]" <r:@R> =>? expression(ExpressionKind::Index {name,indices},Span {start:l,end:r},source,limits),
+};
+Arguments: Vec<Expression> = <head:Expr> <tail:("," <Expr>)*> => std::iter::once(head).chain(tail).collect();

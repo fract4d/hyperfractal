@@ -45,6 +45,7 @@ From the hyperfractal repository root:
 python tools\export_compiler_corpus.py C:\path\to\gnofract4d --check
 python -m unittest tools.test_export_compiler_corpus
 cargo test --test compiler_corpus
+cargo test --test formula_frontend
 ```
 
 `--check` is the default and does not modify checked-in fixtures. It reimports the
@@ -54,6 +55,11 @@ fingerprints cause a nonzero exit status. Run this in compatibility CI wherever
 the legacy checkout is available. Rust-only CI checks fixture/source fingerprints,
 identities, schemas, coverage, and diagnostic consistency, **not compilation**.
 The Python tests exercise missing-entry, new-failure, and unexpected-success drift.
+The stage-2 frontend test runs the actual Rust preprocessor, lexer, and generated
+parser against these fixtures. It checks full normalized syntax for migrated
+cases and every library entry's name, line, sections, and syntax feature counts.
+Legacy-discarded file-level text is reported as Rust warnings; formula-local
+syntax errors invalidate that formula and do not prevent recovering later entries.
 
 For an intentional compatibility change:
 

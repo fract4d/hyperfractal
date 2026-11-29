@@ -124,13 +124,66 @@ and `cargo fmt --check` before submitting changes.
 
 ### Formula compiler compatibility corpus
 
-Stage 1 of the formula compiler is a portable compatibility corpus, not a Rust
-parser or backend. `formulas` contains the legacy formula libraries;
+`formulas` contains the legacy formula libraries;
 `tests/compiler_corpus` contains normalized compiler-test expectations, parameter
 schemas, and a coverage report.
 Run `cargo test --test compiler_corpus` for source/manifest consistency checks.
 See [the corpus documentation](tests/compiler_corpus/README.md) for Python-oracle
 regeneration, compatibility checks, known diagnostics, and unverified stages.
+
+### Formula language frontend (stage 2)
+
+The standalone `hyperfractal::compiler` library preprocesses and parses formula
+libraries without initializing the viewer, a GPU, or the JIT:
+
+```rust
+use hyperfractal::compiler::{parse, Diagnostic, Limits};
+
+fn main() -> Result<(), Diagnostic> {
+    let output = parse("Example {\ninit:\nz = 0\nloop:\nz = z*z + #pixel\n}\n",
+                       &Limits::default())?;
+    for diagnostic in &output.diagnostics {
+        eprintln!("{diagnostic}");
+    }
+    for formula in &output.formulas {
+        if formula.is_valid() {
+            println!("{}: {} sections", formula.name, formula.sections.len());
+        }
+    }
+    Ok(())
+}
+```
+
+A custom lexer feeds a LALRPOP parser generated at build time; Python is not
+required to build or run it. The syntax tree uses Rust enums for expressions,
+declarations, control flow, settings, parameter/function declarations, and all
+orbit/coloring/transform/parameter-file sections. Numeric literals retain their
+spelling for later semantic analysis. Assignment and power associate right;
+`&&` and `||` share a precedence level, as in the legacy language.
+
+Preprocessing supports definitions/conditionals, token-splitting continuations,
+and `::` Base64 blocks decoded as Latin-1. Directive keywords are case-insensitive;
+macro names retain legacy case-sensitive matching. Syntax spans are byte offsets
+in `output.source.text`; `original_location`, `original_span`, and
+`expanded_location` map them to the original input or expanded text. Decoded
+characters are anchored to their encoded block's start in the original source.
+
+Syntax errors are retained per formula and in the file diagnostic list; recovery
+preserves subsequent statements, sections, and formulas. A formula with errors
+has `is_valid() == false` and must not proceed to compilation. Loose text outside
+formulas, which the legacy parser silently discarded, produces file-level warnings
+without invalidating otherwise valid entries. Malformed/unterminated encoded
+blocks and unmatched directives return explicit errors.
+
+Default `Limits` cap input and expanded text at 4 MiB each, tokens at 1,000,000,
+and syntax/AST nesting at 128. Limits are checked before excessive expansion and
+while constructing trees, including long operator chains, not only parentheses.
+Run `cargo test --test formula_frontend` for migrated preprocessing/token/syntax
+cases, all 533 library entries, recovery, source maps, and limit-boundary checks.
+
+This stage does **not** resolve names/types, build a GUI parameter schema, generate
+Cranelift code, or add user-formula rendering to the CLI/viewer. Those remain later
+stages; the two built-in fractals and existing JSON parameter files are unchanged.
 
 ### Image regression fixtures
 

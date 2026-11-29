@@ -15,6 +15,66 @@ use hyperfractal::compiler::{
 use serde::Deserialize;
 use serde_json::Value;
 
+#[derive(Debug)]
+pub struct SearchPath {
+    directories: Vec<PathBuf>,
+}
+
+impl Default for SearchPath {
+    fn default() -> Self {
+        Self::new([PathBuf::from("formulas")])
+    }
+}
+
+impl SearchPath {
+    pub fn new(directories: impl IntoIterator<Item = PathBuf>) -> Self {
+        Self {
+            directories: directories.into_iter().collect(),
+        }
+    }
+
+    pub fn load(&self, file: &Path, relative_to: &Path) -> io::Result<Arc<Library>> {
+        Library::load(&self.resolve(file, relative_to)?)
+    }
+
+    fn resolve(&self, file: &Path, relative_to: &Path) -> io::Result<PathBuf> {
+        if file.file_name() != Some(file.as_os_str()) {
+            return Ok(relative_to.join(file));
+        }
+        for directory in &self.directories {
+            let candidate = directory.join(file);
+            match fs::metadata(&candidate) {
+                Ok(metadata) if metadata.is_file() => return Ok(candidate),
+                Ok(_) => {
+                    return Err(invalid(format!(
+                        "Formula {} is not a regular file",
+                        candidate.display()
+                    )))
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(io::Error::new(
+                        error.kind(),
+                        format!("Cannot inspect formula {}: {error}", candidate.display()),
+                    ))
+                }
+            }
+        }
+        Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!(
+                "Cannot find formula {} in search path: {}",
+                file.display(),
+                self.directories
+                    .iter()
+                    .map(|directory| directory.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        ))
+    }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Input {
@@ -27,8 +87,8 @@ pub struct Input {
 }
 
 impl Input {
-    pub fn load(self, relative_to: &Path) -> io::Result<Selection> {
-        Library::load(&relative_to.join(self.file))?.select(
+    pub fn load(self, relative_to: &Path, search_path: &SearchPath) -> io::Result<Selection> {
+        search_path.load(&self.file, relative_to)?.select(
             &self.entry,
             &self.parameters,
             &self.functions,
@@ -60,8 +120,12 @@ impl Library {
                 format!("Cannot read formula {}: {error}", path.display()),
             )
         })?;
+        Self::from_source(path, &source)
+    }
+
+    fn from_source(path: &Path, source: &str) -> io::Result<Arc<Self>> {
         let parsed =
-            parse(&source, &Limits::default()).map_err(|error| invalid(error.to_string()))?;
+            parse(source, &Limits::default()).map_err(|error| invalid(error.to_string()))?;
         for diagnostic in &parsed.diagnostics {
             eprintln!("{}: {diagnostic}", path.display());
         }
@@ -278,6 +342,16 @@ fn json_value(parameter: &Parameter, value: &Value) -> io::Result<Constant> {
             parameter.name
         ))),
     }
+}
+
+#[cfg(test)]
+pub(crate) fn standard_library() -> Arc<Library> {
+    static LIBRARY: std::sync::LazyLock<Arc<Library>> = std::sync::LazyLock::new(|| {
+        SearchPath::new([Path::new(env!("CARGO_MANIFEST_DIR")).join("formulas")])
+            .load(Path::new("gf4d.frm"), Path::new("."))
+            .unwrap()
+    });
+    Arc::clone(&LIBRARY)
 }
 
 #[cfg(test)]

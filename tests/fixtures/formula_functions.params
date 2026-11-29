@@ -6,7 +6,7 @@
   "ysize": 11,
   "iterations": 12,
   "formula": {
-    "file": "formula_controls.frm",
+    "file": ".\\formula_controls.frm",
     "entry": "Dynamic",
     "parameters": {
       "scale": 1.2,

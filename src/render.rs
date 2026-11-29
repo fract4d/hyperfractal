@@ -14,10 +14,7 @@ use hyperfractal::compiler::{
     typed::Definition,
 };
 
-use crate::{
-    fractal::{RenderSpec, TileRect},
-    jit4::JitEscape4,
-};
+use crate::fractal::{Counts, Points, RenderSpec, TileRect};
 
 pub type RenderId = u64;
 type Wake = Arc<dyn Fn() + Send + Sync>;
@@ -508,10 +505,6 @@ fn coordinate(shared: &Shared, wake: &Wake) -> io::Result<()> {
 }
 
 fn compute(shared: &Shared, wake: &Wake) -> io::Result<()> {
-    let mandelbrot =
-        JitEscape4::new(crate::escape::Fractal::Mandelbrot, "none").map_err(io::Error::other)?;
-    let burning_ship =
-        JitEscape4::new(crate::escape::Fractal::BurningShip, "none").map_err(io::Error::other)?;
     let mut last_id = 0;
     let mut formula_cache = FormulaCache::default();
     loop {
@@ -530,32 +523,22 @@ fn compute(shared: &Shared, wake: &Wake) -> io::Result<()> {
             }
         };
         last_id = job.id;
-        let result = if let Some(selection) = job.spec.formula() {
-            formula_cache
-                .prepare(selection)
-                .and_then(|(kernel, parameters)| {
-                    let context = job.spec.formula_context();
-                    render_tiles(&job, wake, |points, _, flag| {
-                        formula_escape4(
-                            kernel,
-                            &parameters,
-                            context,
-                            points,
-                            flag,
-                            selection.definition.name(),
-                        )
-                    })
+        let selection = job.spec.formula();
+        let result = formula_cache
+            .prepare(selection)
+            .and_then(|(kernel, parameters)| {
+                let context = job.spec.formula_context();
+                render_tiles(&job, wake, |points, _, flag| {
+                    formula_escape4(
+                        kernel,
+                        &parameters,
+                        context,
+                        points,
+                        flag,
+                        selection.definition.name(),
+                    )
                 })
-        } else {
-            let kernel = match job.spec.fractal() {
-                crate::escape::Fractal::Mandelbrot => &mandelbrot,
-                crate::escape::Fractal::BurningShip => &burning_ship,
-            };
-            let escape4 = kernel.evaluator(true);
-            render_tiles(&job, wake, |points, limit, flag| {
-                Ok(escape4(points, limit, flag))
-            })
-        };
+            });
         if let Err(error) = result {
             job.fail(error, wake);
         }
@@ -565,7 +548,7 @@ fn compute(shared: &Shared, wake: &Wake) -> io::Result<()> {
 fn render_tiles(
     job: &RenderJob,
     wake: &Wake,
-    escape4: impl Fn(&crate::escape::Points, u32, &AtomicU32) -> io::Result<crate::escape::Counts>,
+    escape4: impl Fn(&Points, u32, &AtomicU32) -> io::Result<Counts>,
 ) -> io::Result<()> {
     while !job.is_cancelled() {
         let index = job.next_tile.fetch_add(1, Ordering::Relaxed);
@@ -642,10 +625,10 @@ fn formula_escape4(
     kernel: &Kernel,
     parameters: &ParameterBlock,
     context: Context,
-    points: &crate::escape::Points,
+    points: &Points,
     flag: &AtomicU32,
     name: &str,
-) -> io::Result<crate::escape::Counts> {
+) -> io::Result<Counts> {
     let mut counts = [0; 4];
     for (lane, pixel) in points.iter().enumerate() {
         let result = kernel
@@ -687,6 +670,7 @@ fn formula_escape4(
 mod tests {
     use super::*;
     use crate::escape::{burning_ship_escape4, Fractal};
+    use crate::fractal::test_spec;
     use hyperfractal::compiler::typed::Constant;
     use std::time::{Duration, Instant};
 
@@ -771,10 +755,9 @@ mod tests {
             let selection = library
                 .select(name, &Default::default(), &Default::default())
                 .unwrap();
-            let spec = RenderSpec::new(67, 65, [-1.0, -0.5], 3.0, 40)
+            let spec = test_spec(67, 65, [-1.0, -0.5], 3.0, 40)
                 .unwrap()
-                .with_formula(selection.clone())
-                .unwrap();
+                .with_formula(selection.clone());
             let image = engine.render_complete(spec.clone()).unwrap();
             for y in 0..65 {
                 for x in 0..67 {
@@ -813,13 +796,18 @@ mod tests {
             }
             let boundary = engine
                 .render_complete(
-                    RenderSpec::new(1, 1, [2.0, 0.0], 0.1, 3)
+                    test_spec(1, 1, [2.0, 0.0], 0.1, 3)
                         .unwrap()
-                        .with_formula(selection)
-                        .unwrap(),
+                        .with_formula(selection),
                 )
                 .unwrap();
             assert_eq!(boundary.pixels, [9, 5, 93, 255]);
+            if name == "Mandelbrot" {
+                let default = engine
+                    .render_complete(test_spec(1, 1, [2.0, 0.0], 0.1, 3).unwrap())
+                    .unwrap();
+                assert_eq!(default.pixels, boundary.pixels);
+            }
         }
         engine.shutdown().unwrap();
     }
@@ -838,10 +826,9 @@ mod tests {
             .unwrap()
             .id;
         let warp = spinning.definition.function_parameters()[0].id;
-        let spec = RenderSpec::new(512, 512, [0.0, 0.0], 1.0, 2)
+        let spec = test_spec(512, 512, [0.0, 0.0], 1.0, 2)
             .unwrap()
-            .with_formula(spinning.clone())
-            .unwrap();
+            .with_formula(spinning.clone());
         let mut engine = RenderEngine::new(3, || {}).unwrap();
         let session = engine.request(spec.clone()).unwrap();
         let old_image = ready(&engine, &session);
@@ -852,7 +839,7 @@ mod tests {
             .with_function(warp, "cos")
             .unwrap();
         let result = engine
-            .render_complete(spec.clone().with_formula(changed).unwrap())
+            .render_complete(spec.clone().with_formula(changed))
             .unwrap();
         assert_eq!(old_image.accepted(), 0);
         assert!(result
@@ -884,10 +871,9 @@ mod tests {
             let selection = library
                 .select(entry, &Default::default(), &Default::default())
                 .unwrap();
-            let spec = RenderSpec::new(3, 1, [0.0, 0.0], 1.0, 2)
+            let spec = test_spec(3, 1, [0.0, 0.0], 1.0, 2)
                 .unwrap()
-                .with_formula(selection)
-                .unwrap();
+                .with_formula(selection);
             let error = engine
                 .render_complete(spec)
                 .err()
@@ -896,7 +882,7 @@ mod tests {
             engine.poll_health().unwrap();
         }
         engine
-            .render_complete(RenderSpec::new(1, 1, [3.0, 0.0], 1.0, 2).unwrap())
+            .render_complete(test_spec(1, 1, [3.0, 0.0], 1.0, 2).unwrap())
             .unwrap();
         engine.shutdown().unwrap();
     }
@@ -945,9 +931,13 @@ mod tests {
     fn headless_png_matches_native_pixels_for_both_fractals() {
         let mut engine = RenderEngine::new(2, || {}).unwrap();
         for fractal in Fractal::ALL {
-            let spec = RenderSpec::new(67, 65, [-1.0, -0.5], 3.0, 100)
+            let spec = test_spec(67, 65, [-1.0, -0.5], 3.0, 100)
                 .unwrap()
-                .with_fractal(fractal);
+                .with_formula(
+                    crate::formula::standard_library()
+                        .select(fractal.name(), &Default::default(), &Default::default())
+                        .unwrap(),
+                );
             let image = engine.render_complete(spec.clone()).unwrap();
             let mut encoded = Vec::new();
             image.write_png(&mut encoded).unwrap();
@@ -979,7 +969,7 @@ mod tests {
 
     #[test]
     fn png_export_rejects_incomplete_images_and_reports_write_failures() {
-        let spec = RenderSpec::new(1, 1, [0.0, 0.0], 1.0, 10).unwrap();
+        let spec = test_spec(1, 1, [0.0, 0.0], 1.0, 10).unwrap();
         let incomplete = CpuImage::new(1, Arc::new(spec.clone()));
         assert!(incomplete.write_png(Vec::new()).is_err());
         let mut engine = RenderEngine::new(1, || {}).unwrap();
@@ -1011,9 +1001,13 @@ mod tests {
                 (3, 1),
                 (4, 1),
             ] {
-                let spec = RenderSpec::new(width, height, [-0.5, 0.0], 3.5, 100)
+                let spec = test_spec(width, height, [-0.5, 0.0], 3.5, 100)
                     .unwrap()
-                    .with_fractal(fractal);
+                    .with_formula(
+                        crate::formula::standard_library()
+                            .select(fractal.name(), &Default::default(), &Default::default())
+                            .unwrap(),
+                    );
                 let session = engine.request(spec.clone()).unwrap();
                 let mut image = ready(&engine, &session);
                 while image.accepted() < spec.tile_count() {
@@ -1044,7 +1038,7 @@ mod tests {
     fn restart_unblocks_full_queue_and_rejects_stale_pixels() {
         let mut engine = RenderEngine::new(1, || {}).unwrap();
         let old = engine
-            .request(RenderSpec::new(512, 512, [3.0, 0.0], 1.0, 10).unwrap())
+            .request(test_spec(512, 512, [3.0, 0.0], 1.0, 10).unwrap())
             .unwrap();
         let old_image = ready(&engine, &old);
         let old_flag = Arc::clone(
@@ -1064,9 +1058,13 @@ mod tests {
         }
         let new = engine
             .request(
-                RenderSpec::new(9, 7, [-1.0, -1.0], 0.01, 10)
+                test_spec(9, 7, [-1.0, -1.0], 0.01, 10)
                     .unwrap()
-                    .with_fractal(Fractal::BurningShip),
+                    .with_formula(
+                        crate::formula::standard_library()
+                            .select("Burning Ship", &Default::default(), &Default::default())
+                            .unwrap(),
+                    ),
             )
             .unwrap();
         let mut image = ready(&engine, &new);
@@ -1089,7 +1087,7 @@ mod tests {
         else {
             panic!("expected new tile");
         };
-        assert_eq!(image.spec.fractal(), Fractal::BurningShip);
+        assert_eq!(image.spec.formula().definition.name(), "Burning Ship");
         let expected = image
             .spec
             .compute_tile(tile.rect, &AtomicU32::new(0), burning_ship_escape4)
@@ -1106,7 +1104,7 @@ mod tests {
             let mut engine = RenderEngine::new(2, || {}).unwrap();
             let session = if render {
                 let session = engine
-                    .request(RenderSpec::new(1024, 1024, [3.0, 0.0], 1.0, 10).unwrap())
+                    .request(test_spec(1024, 1024, [3.0, 0.0], 1.0, 10).unwrap())
                     .unwrap();
                 ready(&engine, &session);
                 let deadline = Instant::now() + Duration::from_secs(5);
@@ -1127,7 +1125,7 @@ mod tests {
 
     #[test]
     fn malformed_and_duplicate_tiles_fail_without_corrupting_progress() {
-        let spec = Arc::new(RenderSpec::new(2, 2, [0.0, 0.0], 1.0, 10).unwrap());
+        let spec = Arc::new(test_spec(2, 2, [0.0, 0.0], 1.0, 10).unwrap());
         let mut image = CpuImage::new(1, spec);
         let mut tile = CompletedTile {
             id: 1,
@@ -1150,7 +1148,7 @@ mod tests {
         for width in 1..=20 {
             latest = Some(
                 engine
-                    .request(RenderSpec::new(width, 7, [0.0, 0.0], 1.0, 10).unwrap())
+                    .request(test_spec(width, 7, [0.0, 0.0], 1.0, 10).unwrap())
                     .unwrap(),
             );
         }
@@ -1165,7 +1163,7 @@ mod tests {
     fn shutdown_interrupts_a_long_running_non_escaping_tile() {
         let mut engine = RenderEngine::new(1, || {}).unwrap();
         let session = engine
-            .request(RenderSpec::new(64, 64, [0.0, 0.0], 0.001, u32::MAX).unwrap())
+            .request(test_spec(64, 64, [0.0, 0.0], 0.001, i32::MAX as u32).unwrap())
             .unwrap();
         ready(&engine, &session);
         thread::sleep(Duration::from_millis(10));

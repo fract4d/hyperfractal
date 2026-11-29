@@ -1,19 +1,18 @@
 use std::{
     io,
-    path::Path,
+    path::{Path, PathBuf},
     sync::Arc,
     thread,
     time::{Duration, Instant},
 };
 
 use dear_app::{
-    imgui::{Condition, Key, MouseButton, NumericFormat, TreeNodeFlags, Ui, WindowFlags},
+    imgui::{Condition, Key, MouseButton, NumericFormat, Ui, WindowFlags},
     wgpu, AppWakeHandle, Application, ApplicationStage, ExternalTextureHandle, FrameContext,
     GpuApi, GpuContext, InitializedContext, RunError, ShutdownContext,
 };
 
 use crate::{
-    escape::Fractal,
     fractal::{RenderSpec, TileRect, TILE_SIDE},
     render::{CpuImage, RenderEngine, RenderMessage, RenderSession},
 };
@@ -118,9 +117,11 @@ impl ImageInteraction {
 /// Persistent GUI state coordinating background computation and incremental image display.
 pub struct FractalApp {
     spec: RenderSpec,
-    formula_path: String,
+    file_dialog: rfd::FileDialog,
     formula_library: Option<Arc<crate::formula::Library>>,
     last_formula: Option<crate::formula::Selection>,
+    #[cfg(test)]
+    control_rects: Vec<([f32; 2], [f32; 2])>,
     debug: bool,
     // Defer view changes so the current frame can still draw its registered texture.
     pending_spec: Option<RenderSpec>,
@@ -144,18 +145,18 @@ pub struct FractalApp {
 // Manages render requests, texture uploads, and render failure state.
 impl FractalApp {
     pub fn new(spec: RenderSpec, debug: bool) -> Self {
-        let last_formula = spec.formula().cloned();
+        let last_formula = Some(spec.formula().clone());
         let formula_library = last_formula.as_ref().map(|s| Arc::clone(&s.library));
-        let formula_path = formula_library
-            .as_ref()
-            .map_or_else(String::new, |library| {
-                library.path.to_string_lossy().into_owned()
-            });
         Self {
             spec,
-            formula_path,
+            file_dialog: rfd::FileDialog::new()
+                .set_title("Choose an orbit formula library")
+                .add_filter("Formula libraries", &["frm", "ufm"])
+                .add_filter("All files", &["*"]),
             formula_library,
             last_formula,
+            #[cfg(test)]
+            control_rects: Vec::new(),
             debug,
             pending_spec: None,
             navigation_error: None,
@@ -177,35 +178,25 @@ impl FractalApp {
     }
 
     fn choose_fractal(&mut self, ui: &Ui) -> bool {
-        let mut selected = if self.spec.formula().is_some() {
-            2
-        } else {
-            Fractal::ALL
-                .iter()
-                .position(|&fractal| fractal == self.spec.fractal())
-                .expect("Selected fractal must be in the menu")
+        let Some(library) = self.formula_library.clone() else {
+            return false;
         };
-        let formula_name = self
+        let names = library.entries();
+        let mut selected = self
             .last_formula
             .as_ref()
-            .map(|s| format!("Formula: {}", s.definition.name()));
-        let mut names = Fractal::ALL.map(Fractal::name).to_vec();
-        if let Some(name) = &formula_name {
-            names.push(name.as_str());
-        }
-        if !ui.combo_simple_string("Fractal", &mut selected, &names) {
+            .and_then(|s| names.iter().position(|name| *name == s.definition.name()))
+            .unwrap_or(0);
+        ui.text("Fractal");
+        ui.set_next_item_width(-1.0);
+        if !ui.combo_simple_string("##Fractal", &mut selected, &names) {
             return false;
         }
-        if selected == 2 {
-            return self.queue_formula(Ok(self
-                .last_formula
-                .clone()
-                .expect("formula menu selection")));
-        }
-        self.pending_spec = Some(self.spec.clone().with_fractal(Fractal::ALL[selected]));
-        self.navigation_error = None;
-        self.interaction = ImageInteraction::default();
-        true
+        self.queue_formula(library.select(
+            names[selected],
+            &Default::default(),
+            &Default::default(),
+        ))
     }
 
     fn control_error(&mut self, error: io::Error) {
@@ -214,9 +205,13 @@ impl FractalApp {
     }
 
     fn queue_formula(&mut self, selection: io::Result<crate::formula::Selection>) -> bool {
-        match selection.and_then(|selection| self.spec.clone().with_formula(selection)) {
+        match selection.map(|selection| self.spec.clone().with_formula(selection)) {
             Ok(spec) => {
-                self.last_formula = spec.formula().cloned();
+                self.last_formula = Some(spec.formula().clone());
+                self.formula_library = self
+                    .last_formula
+                    .as_ref()
+                    .map(|selection| Arc::clone(&selection.library));
                 self.pending_spec = Some(spec);
                 self.navigation_error = None;
                 self.interaction = ImageInteraction::default();
@@ -229,8 +224,11 @@ impl FractalApp {
         }
     }
 
-    fn load_formula_file(&mut self) -> bool {
-        match crate::formula::Library::load(Path::new(&self.formula_path)) {
+    fn file_selected(&mut self, path: Option<PathBuf>) -> bool {
+        let Some(path) = path else {
+            return false;
+        };
+        match crate::formula::Library::load(&path) {
             Ok(library) => {
                 let entry = library.entries()[0].to_owned();
                 let selection = library.select(&entry, &Default::default(), &Default::default());
@@ -244,162 +242,238 @@ impl FractalApp {
         }
     }
 
-    fn formula_controls(&mut self, ui: &Ui) -> bool {
-        if !ui.collapsing_header("Formula controls", TreeNodeFlags::empty()) {
-            return false;
-        }
+    fn formula_controls(
+        &mut self,
+        ui: &Ui,
+        pick_file: impl FnOnce(Option<&Path>) -> Option<PathBuf>,
+    ) -> bool {
         let mut changed = false;
+        #[cfg(test)]
+        self.control_rects.clear();
         let float_format = NumericFormat::<f64>::new("%.17g").expect("valid f64 format");
-        ui.child_window("Formula controls content")
-            .size([0.0, 180.0])
-            .build(ui, || {
-                ui.input_text("Formula file", &mut self.formula_path)
-                    .build();
-                if ui.button("Load formula file") {
-                    changed |= self.load_formula_file();
+        ui.text("Formula controls");
+        if ui.button_with_size(
+            "Choose formula file...",
+            [ui.content_region_avail()[0], 0.0],
+        ) {
+            let directory = self
+                .formula_library
+                .as_ref()
+                .and_then(|library| library.path.parent());
+            let selected = pick_file(directory);
+            changed |= self.file_selected(selected);
+        }
+        if let Some(library) = self.formula_library.clone() {
+            ui.text_wrapped(library.path.to_string_lossy());
+            let entries = library.entries();
+            changed |= self.choose_fractal(ui);
+            let selected = self
+                .last_formula
+                .as_ref()
+                .and_then(|s| entries.iter().position(|name| *name == s.definition.name()))
+                .unwrap_or(0);
+            let use_entry = ui.button("Use entry");
+            if use_entry {
+                changed |= self.queue_formula(library.select(
+                    entries[selected],
+                    &Default::default(),
+                    &Default::default(),
+                ));
+            }
+        }
+        if let Some(mut selection) = self.last_formula.clone() {
+            let definition = Arc::clone(&selection.definition);
+            ui.separator();
+            ui.text(format!("Parameters: {}", definition.name()));
+            let mut order = definition.metadata().gui_order.clone();
+            for parameter in definition.parameters() {
+                if !order.contains(&GuiItem::Parameter(parameter.id)) {
+                    order.push(GuiItem::Parameter(parameter.id));
                 }
-                if let Some(library) = self.formula_library.clone() {
-                    let entries = library.entries();
-                    let mut selected = self
-                        .last_formula
-                        .as_ref()
-                        .and_then(|s| entries.iter().position(|name| *name == s.definition.name()))
-                        .unwrap_or(0);
-                    let entry_changed = ui.combo_simple_string("Entry", &mut selected, &entries);
-                    let use_entry = ui.button("Use entry");
-                    if entry_changed || use_entry {
-                        changed |= self.queue_formula(library.select(
-                            entries[selected],
-                            &Default::default(),
-                            &Default::default(),
-                        ));
-                    }
+            }
+            for parameter in definition.function_parameters() {
+                if !order.contains(&GuiItem::Function(parameter.id)) {
+                    order.push(GuiItem::Function(parameter.id));
                 }
-                if let Some(mut selection) = self.last_formula.clone() {
-                    let definition = Arc::clone(&selection.definition);
-                    ui.text(format!("Parameters: {}", definition.name()));
-                    let mut order = definition.metadata().gui_order.clone();
-                    for parameter in definition.parameters() {
-                        if !order.contains(&GuiItem::Parameter(parameter.id)) {
-                            order.push(GuiItem::Parameter(parameter.id));
-                        }
+            }
+            let mut edited = false;
+            for item in order {
+                let edit = match item {
+                    GuiItem::Heading(_) => {
+                        ui.separator();
+                        None
                     }
-                    for parameter in definition.function_parameters() {
-                        if !order.contains(&GuiItem::Function(parameter.id)) {
-                            order.push(GuiItem::Function(parameter.id));
-                        }
-                    }
-                    let mut edited = false;
-                    for item in order {
-                        let edit = match item {
-                            GuiItem::Heading(_) => {
-                                ui.separator();
-                                None
-                            }
-                            GuiItem::Parameter(id) => {
-                                let parameter = &definition.parameters()[id.0];
-                                let mut value = selection.value(parameter).clone();
-                                let label = format!(
-                                    "{}##{}-param-{}",
-                                    caption(parameter.caption.as_ref())
-                                        .unwrap_or_else(|| parameter.name.clone()),
-                                    definition.name(),
-                                    id.0
-                                );
-                                let changed = match &mut value {
-                                    Constant::Bool(value) => ui.checkbox(&label, value),
-                                    Constant::Int(value) if !parameter.enumeration.is_empty() => {
-                                        if let Ok(mut selected) = usize::try_from(*value) {
-                                            if ui.combo_simple_string(
-                                                &label,
-                                                &mut selected,
-                                                &parameter.enumeration,
-                                            ) {
-                                                *value = i32::try_from(selected)
-                                                    .expect("bounded enum size");
-                                                true
-                                            } else {
-                                                false
-                                            }
-                                        } else {
-                                            ui.text(format!(
-                                                "{}: invalid enumeration default {value}",
-                                                parameter.name
-                                            ));
-                                            false
-                                        }
-                                    }
-                                    Constant::Int(value) => ui.input_int(&label, value),
-                                    Constant::Float(value) => ui
-                                        .input_scalar(&label, value)
-                                        .display_format(float_format.borrowed())
-                                        .build(),
-                                    Constant::Complex(value) => ui
-                                        .input_scalar_n(&label, value)
-                                        .display_format(float_format.borrowed())
-                                        .build(),
-                                    _ => {
-                                        ui.text(format!(
-                                            "{}: resource parameter (not editable)",
-                                            parameter.name
-                                        ));
+                    GuiItem::Parameter(id) => {
+                        let parameter = &definition.parameters()[id.0];
+                        let mut value = selection.value(parameter).clone();
+                        ui.text(
+                            caption(parameter.caption.as_ref())
+                                .unwrap_or_else(|| parameter.name.clone()),
+                        );
+                        ui.set_next_item_width(-1.0);
+                        let label = format!("##{}-param-{}", definition.name(), id.0);
+                        let changed = match &mut value {
+                            Constant::Bool(value) => ui.checkbox(&label, value),
+                            Constant::Int(value) if !parameter.enumeration.is_empty() => {
+                                if let Ok(mut selected) = usize::try_from(*value) {
+                                    if ui.combo_simple_string(
+                                        &label,
+                                        &mut selected,
+                                        &parameter.enumeration,
+                                    ) {
+                                        *value =
+                                            i32::try_from(selected).expect("bounded enum size");
+                                        true
+                                    } else {
                                         false
                                     }
-                                };
-                                if ui.is_item_hovered() {
-                                    ui.tooltip_text(format!(
-                                        "{}\nType: {} | Min: {:?} | Max: {:?}",
-                                        caption(parameter.hint.as_ref()).unwrap_or_default(),
-                                        parameter.datatype.name(),
-                                        parameter.min,
-                                        parameter.max
+                                } else {
+                                    ui.text(format!(
+                                        "{}: invalid enumeration default {value}",
+                                        parameter.name
                                     ));
+                                    false
                                 }
-                                changed.then(|| selection.with_value(id, value))
                             }
-                            GuiItem::Function(id) => {
-                                let parameter = &definition.function_parameters()[id.0];
-                                let mut choices = parameter.choices.clone();
-                                if !choices.contains(&parameter.default) {
-                                    choices.insert(0, parameter.default.clone());
-                                }
-                                let mut selected = choices
-                                    .iter()
-                                    .position(|name| name == selection.function(id))
-                                    .expect("validated function choice");
-                                let label = format!(
-                                    "{}##{}-func-{}",
-                                    caption(parameter.metadata.get("caption"))
-                                        .unwrap_or_else(|| parameter.name.clone()),
-                                    definition.name(),
-                                    id.0
-                                );
-                                let changed =
-                                    ui.combo_simple_string(&label, &mut selected, &choices);
-                                if ui.is_item_hovered() {
-                                    if let Some(hint) = caption(parameter.metadata.get("hint")) {
-                                        ui.tooltip_text(hint);
-                                    }
-                                }
-                                changed.then(|| selection.with_function(id, &choices[selected]))
+                            Constant::Int(value) => ui.input_int(&label, value),
+                            Constant::Float(value) => ui
+                                .input_scalar(&label, value)
+                                .display_format(float_format.borrowed())
+                                .build(),
+                            Constant::Complex(value) => ui
+                                .input_scalar_n(&label, value)
+                                .display_format(float_format.borrowed())
+                                .build(),
+                            _ => {
+                                ui.text(format!(
+                                    "{}: resource parameter (not editable)",
+                                    parameter.name
+                                ));
+                                false
                             }
                         };
-                        if let Some(edit) = edit {
-                            match edit {
-                                Ok(next) => {
-                                    selection = next;
-                                    edited = true;
-                                }
-                                Err(error) => self.control_error(error),
+                        #[cfg(test)]
+                        if parameter.datatype.is_core() {
+                            self.control_rects
+                                .push((ui.item_rect_min(), ui.item_rect_max()));
+                        }
+                        if ui.is_item_hovered() {
+                            ui.tooltip_text(format!(
+                                "{}\nType: {} | Min: {:?} | Max: {:?}",
+                                caption(parameter.hint.as_ref()).unwrap_or_default(),
+                                parameter.datatype.name(),
+                                parameter.min,
+                                parameter.max
+                            ));
+                        }
+                        changed.then(|| selection.with_value(id, value))
+                    }
+                    GuiItem::Function(id) => {
+                        let parameter = &definition.function_parameters()[id.0];
+                        let mut choices = parameter.choices.clone();
+                        if !choices.contains(&parameter.default) {
+                            choices.insert(0, parameter.default.clone());
+                        }
+                        let mut selected = choices
+                            .iter()
+                            .position(|name| name == selection.function(id))
+                            .expect("validated function choice");
+                        ui.text(
+                            caption(parameter.metadata.get("caption"))
+                                .unwrap_or_else(|| parameter.name.clone()),
+                        );
+                        ui.set_next_item_width(-1.0);
+                        let label = format!("##{}-func-{}", definition.name(), id.0);
+                        let changed = ui.combo_simple_string(&label, &mut selected, &choices);
+                        #[cfg(test)]
+                        self.control_rects
+                            .push((ui.item_rect_min(), ui.item_rect_max()));
+                        if ui.is_item_hovered() {
+                            if let Some(hint) = caption(parameter.metadata.get("hint")) {
+                                ui.tooltip_text(hint);
                             }
                         }
+                        changed.then(|| selection.with_function(id, &choices[selected]))
                     }
-                    if edited {
-                        changed |= self.queue_formula(Ok(selection));
+                };
+                if let Some(edit) = edit {
+                    match edit {
+                        Ok(next) => {
+                            selection = next;
+                            edited = true;
+                        }
+                        Err(error) => self.control_error(error),
+                    }
+                }
+            }
+            if edited {
+                changed |= self.queue_formula(Ok(selection));
+            }
+        }
+        changed
+    }
+
+    fn draw_panels(
+        &mut self,
+        ui: &Ui,
+        draw_image: impl FnOnce([f32; 2]),
+        pick_file: impl FnOnce(Option<&Path>) -> Option<PathBuf>,
+    ) -> (Option<([f64; 2], f64)>, bool) {
+        let available = ui.content_region_avail();
+        let spacing = ui.clone_style().item_spacing()[0];
+        if available[0] <= spacing || available[1] <= 0.0 {
+            self.interaction = ImageInteraction::default();
+            return (None, false);
+        }
+        let panel_width = 320.0f32.min((available[0] - spacing) * 0.5);
+        let image_width = available[0] - spacing - panel_width;
+        let mut navigation = None;
+        let mut changed = false;
+        ui.child_window("Fractal image")
+            .size([image_width, 0.0])
+            .flags(WindowFlags::NO_SCROLLBAR | WindowFlags::NO_SCROLL_WITH_MOUSE)
+            .build(ui, || {
+                let available = ui.content_region_avail();
+                if available[0] > 0.0 && available[1] > 0.0 {
+                    draw_image(fit_image(
+                        [self.spec.width(), self.spec.height()],
+                        available,
+                    ));
+                    if self.error.is_none() {
+                        navigation = self.interaction.update(ui);
                     }
                 }
             });
-        changed
+        ui.same_line();
+        ui.child_window("Formula sidebar")
+            .size([panel_width, 0.0])
+            .build(ui, || {
+                if let Some(error) = &self.error {
+                    ui.text_colored([1.0, 0.3, 0.3, 1.0], "Render failed");
+                    ui.text_wrapped(error.to_string());
+                } else {
+                    changed = self.formula_controls(ui, pick_file);
+                    ui.separator();
+                    let accepted = self.image.as_ref().map_or(0, CpuImage::accepted);
+                    let total = self.spec.tile_count();
+                    let status = if self.restoring.is_some() { "Restoring GPU image" }
+                        else if self.completed_after.is_some() { "Complete" }
+                        else if self.image.is_none() { "Preparing" } else { "Rendering" };
+                    ui.text_wrapped(format!("{status}: {accepted}/{total} tiles | {} x {} | {} scalar formula JIT workers | R: restart",
+                        self.spec.width(), self.spec.height(), self.workers));
+                    ui.text_wrapped(format!("Image update {} KiB / {:.2} ms (max {:.2} ms)",
+                        self.update_bytes / 1024, self.update_ms, self.max_update_ms));
+                    ui.text_wrapped("Left: click to zoom in 2x, drag to select | Right: zoom out 2x | Esc: cancel");
+                    if let Some(error) = &self.navigation_error {
+                        ui.text_colored([1.0, 0.3, 0.3, 1.0], "Cannot change formula/view");
+                        ui.text_wrapped(error.to_string());
+                    }
+                }
+            });
+        if changed {
+            navigation = None;
+        }
+        (navigation, changed)
     }
 
     fn validate_gpu(&self, gpu: &GpuApi<'_>, stage: ApplicationStage) -> Result<(), RunError> {
@@ -660,6 +734,7 @@ impl Application for FractalApp {
         gpu: &mut GpuContext<'_>,
     ) -> Result<(), RunError> {
         self.validate_gpu(gpu.gpu(), ApplicationStage::Initialized)?;
+        self.file_dialog = self.file_dialog.clone().set_parent(context.window());
         self.workers = thread::available_parallelism()
             .map_err(|error| RunError::application(ApplicationStage::Initialized, error))?
             .get()
@@ -712,6 +787,7 @@ impl Application for FractalApp {
             .transpose()
             .map_err(|error| RunError::application(ApplicationStage::Frame, error))?;
         let display = ui.io().display_size();
+        let file_dialog = self.file_dialog.clone();
         let mut navigation = None;
         let mut fractal_changed = false;
         ui.window("Fractal")
@@ -727,56 +803,23 @@ impl Application for FractalApp {
                     | WindowFlags::NO_SCROLL_WITH_MOUSE,
             )
             .build(|| {
-                if let Some(error) = &self.error {
-                    ui.text_colored([1.0, 0.3, 0.3, 1.0], format!("Render failed: {error}"));
-                } else {
-                    fractal_changed = self.choose_fractal(ui);
-                    fractal_changed |= self.formula_controls(ui);
-                    let accepted = self.image.as_ref().map_or(0, CpuImage::accepted);
-                    let total = self.spec.tile_count();
-                    let status = if self.restoring.is_some() {
-                        "Restoring GPU image"
-                    } else if self.completed_after.is_some() {
-                        "Complete"
-                    } else if self.image.is_none() {
-                        "Preparing"
-                    } else {
-                        "Rendering"
-                    };
-                    ui.text(format!(
-                        "{status}: {accepted}/{total} tiles | {} x {} | {} {} JIT workers | R: restart",
-                        self.spec.width(),
-                        self.spec.height(),
-                        self.workers,
-                        if self.spec.formula().is_some() { "scalar formula" } else { "SIMD" }
-                    ));
-                    ui.text(format!(
-                        "Image update {} KiB / {:.2} ms (max {:.2} ms)",
-                        self.update_bytes / 1024,
-                        self.update_ms,
-                        self.max_update_ms
-                    ));
-                    ui.text(
-                        "Left: click to zoom in 2x, drag to select | Right: zoom out 2x | Esc: cancel",
-                    );
-                    if let Some(error) = &self.navigation_error {
-                        ui.text_colored([1.0, 0.3, 0.3, 1.0], format!("Cannot change formula/view: {error}"));
-                    }
-                }
-                let available = ui.content_region_avail();
-                if available[0] > 0.0 && available[1] > 0.0 {
-                    let size = fit_image([self.spec.width(), self.spec.height()], available);
-                    if let Some(texture_id) = texture_id {
-                        ui.image(texture_id, size);
-                    } else {
-                        ui.dummy(size);
-                    }
-                    if self.error.is_none() && !fractal_changed {
-                        navigation = self.interaction.update(ui);
-                    }
-                } else {
-                    self.interaction = ImageInteraction::default();
-                }
+                (navigation, fractal_changed) = self.draw_panels(
+                    ui,
+                    |size| {
+                        if let Some(texture_id) = texture_id {
+                            ui.image(texture_id, size);
+                        } else {
+                            ui.dummy(size);
+                        }
+                    },
+                    |directory| {
+                        let mut dialog = file_dialog;
+                        if let Some(directory) = directory.filter(|path| path.is_dir()) {
+                            dialog = dialog.set_directory(directory);
+                        }
+                        dialog.pick_file()
+                    },
+                );
             });
         if let Some((position, scale)) = navigation {
             match self.spec.zoom_at(position, scale) {
@@ -870,8 +913,117 @@ fn fit_image(image: [u32; 2], available: [f32; 2]) -> [f32; 2] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fractal::test_spec;
 
     static IMGUI_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn startup_controls_are_visible_and_stacked_to_the_right_of_the_image() {
+        let _guard = IMGUI_TEST_LOCK.lock().unwrap();
+        for name in ["Mandelbrot", "Burning Ship"] {
+            for display in [[800.0, 600.0], [360.0, 600.0]] {
+                let selection = crate::formula::standard_library()
+                    .select(name, &Default::default(), &Default::default())
+                    .unwrap();
+                let mut app = FractalApp::new(RenderSpec::default_view(selection).unwrap(), false);
+                assert_eq!(app.spec.formula().definition.name(), name);
+                assert_eq!(app.last_formula.as_ref().unwrap().definition.name(), name);
+                let mut context = dear_app::imgui::Context::create();
+                context.set_ini_filename::<PathBuf>(None).unwrap();
+                context.io_mut().set_display_size(display);
+                context.io_mut().set_delta_time(1.0 / 60.0);
+                context
+                    .font_atlas()
+                    .try_claim_legacy_renderer()
+                    .unwrap()
+                    .build();
+                for _ in 0..2 {
+                    let ui = context.frame();
+                    ui.window("Layout test")
+                        .position([0.0, 0.0], Condition::Always)
+                        .size(display, Condition::Always)
+                        .flags(WindowFlags::NO_TITLE_BAR | WindowFlags::NO_RESIZE)
+                        .build(|| {
+                            let mut image = ([0.0; 2], [0.0; 2]);
+                            let (navigation, changed) = app.draw_panels(
+                                ui,
+                                |size| {
+                                    ui.dummy(size);
+                                    image = (ui.item_rect_min(), ui.item_rect_max());
+                                },
+                                |_| panic!("startup must not open a picker"),
+                            );
+                            let sidebar = (ui.item_rect_min(), ui.item_rect_max());
+                            assert!(navigation.is_none() && !changed);
+                            assert!(image.1[0] > image.0[0] && image.1[1] > image.0[1]);
+                            assert!(
+                                sidebar.0[0] > image.1[0],
+                                "sidebar must be to the right, not above/below"
+                            );
+                            assert!(sidebar.1[0] <= display[0] && sidebar.1[1] <= display[1]);
+                            assert_eq!(
+                                app.control_rects.len(),
+                                2,
+                                "bailout value and function must be drawn without selecting a file"
+                            );
+                            for rect in &app.control_rects {
+                                assert!(rect.0[0] >= sidebar.0[0] && rect.1[0] <= sidebar.1[0]);
+                                assert!(rect.0[1] >= sidebar.0[1] && rect.1[1] <= sidebar.1[1]);
+                            }
+                            assert!(
+                                app.control_rects[0].1[1] < app.control_rects[1].0[1],
+                                "controls must form a vertical stack"
+                            );
+                        });
+                    let _ = context.render_legacy();
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn file_picker_selection_loads_a_library_and_cancel_keeps_the_current_view() {
+        let mut app = FractalApp::new(test_spec(1024, 768, [-0.5, 0.0], 3.5, 1000).unwrap(), false);
+        let original = Arc::clone(&app.last_formula.as_ref().unwrap().definition);
+        assert!(!app.file_selected(None));
+        assert!(app.pending_spec.is_none());
+        assert!(Arc::ptr_eq(
+            &original,
+            &app.last_formula.as_ref().unwrap().definition
+        ));
+        let path = crate::formula::fixture_library().path.clone();
+        assert!(app.file_selected(Some(path.clone())));
+        assert_eq!(
+            app.last_formula.as_ref().unwrap().definition.name(),
+            "Dynamic"
+        );
+        assert_eq!(
+            app.spec.formula().definition.name(),
+            "Mandelbrot",
+            "selection changes are deferred until the next frame"
+        );
+        assert_eq!(
+            app.pending_spec
+                .as_ref()
+                .unwrap()
+                .formula()
+                .definition
+                .name(),
+            "Dynamic"
+        );
+        let selected = Arc::clone(&app.last_formula.as_ref().unwrap().definition);
+        assert!(!app.file_selected(None));
+        assert!(Arc::ptr_eq(
+            &selected,
+            &app.last_formula.as_ref().unwrap().definition
+        ));
+        assert!(!app.file_selected(Some(path.with_file_name("missing-formula-library.frm"))));
+        assert!(app.navigation_error.is_some());
+        assert!(Arc::ptr_eq(
+            &selected,
+            &app.last_formula.as_ref().unwrap().definition
+        ));
+    }
 
     #[test]
     fn formula_schema_controls_draw_and_queue_validated_shared_snapshots() {
@@ -881,10 +1033,9 @@ mod tests {
             .select("Dynamic", &Default::default(), &Default::default())
             .unwrap();
         let definition = Arc::clone(&selection.definition);
-        let spec = RenderSpec::new(137, 79, [-1.5, -0.5], 1.25, 200)
+        let spec = test_spec(137, 79, [-1.5, -0.5], 1.25, 200)
             .unwrap()
-            .with_formula(selection.clone())
-            .unwrap();
+            .with_formula(selection.clone());
         let mut app = FractalApp::new(spec, false);
         let mut context = dear_app::imgui::Context::create();
         context
@@ -901,8 +1052,7 @@ mod tests {
         ui.window("Formula test")
             .size([600.0, 450.0], Condition::Always)
             .build(|| {
-                ui.set_next_item_open_with_cond(true, Condition::Always);
-                assert!(!app.formula_controls(ui));
+                assert!(!app.formula_controls(ui, |_| None));
             });
         let _ = context.render_legacy();
         assert!(app.pending_spec.is_none());
@@ -921,28 +1071,18 @@ mod tests {
             .unwrap()
             .with_function(warp, "cos");
         assert!(app.queue_formula(changed));
-        assert_eq!(app.spec.formula().unwrap().function(warp), "sin");
+        assert_eq!(app.spec.formula().function(warp), "sin");
         let pending = app.pending_spec.take().unwrap();
-        assert_eq!(pending.formula().unwrap().function(warp), "cos");
-        assert!(Arc::ptr_eq(
-            &definition,
-            &pending.formula().unwrap().definition
-        ));
+        assert_eq!(pending.formula().function(warp), "cos");
+        assert!(Arc::ptr_eq(&definition, &pending.formula().definition));
         let zoomed = pending.zoom_at([0.25, 0.75], 0.5).unwrap();
-        assert!(Arc::ptr_eq(
-            &definition,
-            &zoomed.formula().unwrap().definition
-        ));
-        assert_eq!(zoomed.formula().unwrap().function(warp), "cos");
+        assert!(Arc::ptr_eq(&definition, &zoomed.formula().definition));
+        assert_eq!(zoomed.formula().function(warp), "cos");
         assert_eq!(
-            zoomed
-                .formula()
-                .unwrap()
-                .value(&definition.parameters()[scale.0]),
+            zoomed.formula().value(&definition.parameters()[scale.0]),
             &Constant::Float(2.0)
         );
-        let too_large = RenderSpec::new(1, 1, [0.0, 0.0], 1.0, u32::MAX).unwrap();
-        assert!(too_large.with_formula(selection).is_err());
+        assert!(test_spec(1, 1, [0.0, 0.0], 1.0, u32::MAX).is_err());
     }
 
     #[test]
@@ -961,7 +1101,13 @@ mod tests {
             .unwrap()
             .build();
         let mut app = FractalApp::new(
-            RenderSpec::new(137, 79, [-1.5, -0.5], 1.25, 200).unwrap(),
+            test_spec(137, 79, [-1.5, -0.5], 1.25, 200)
+                .unwrap()
+                .with_formula(
+                    crate::formula::fixture_library()
+                        .select("Dynamic", &Default::default(), &Default::default())
+                        .unwrap(),
+                ),
             false,
         );
         let padding = context.style().window_padding()[1];
@@ -988,7 +1134,15 @@ mod tests {
                 ui.text_line_height_with_spacing(),
             )
         }
-        for (index, expected) in [(1, Fractal::BurningShip), (0, Fractal::Mandelbrot)] {
+        for expected in ["Spin", "Dynamic"] {
+            let index = app
+                .formula_library
+                .as_ref()
+                .unwrap()
+                .entries()
+                .iter()
+                .position(|&name| name == expected)
+                .unwrap();
             let (changed, center, bottom, height, spacing) = draw(context.frame(), &mut app);
             assert!(!changed);
             let _ = context.render_legacy();
@@ -1016,15 +1170,15 @@ mod tests {
                 .add_mouse_button_event(MouseButton::Left, true);
             assert!(!draw(context.frame(), &mut app).0);
             let _ = context.render_legacy();
-            let previous = app.spec.fractal();
+            let previous = app.spec.formula().definition.name().to_owned();
             context
                 .io_mut()
                 .add_mouse_button_event(MouseButton::Left, false);
             assert!(draw(context.frame(), &mut app).0);
             let _ = context.render_legacy();
-            assert_eq!(app.spec.fractal(), previous);
+            assert_eq!(app.spec.formula().definition.name(), previous);
             let pending = app.pending_spec.take().unwrap();
-            assert_eq!(pending.fractal(), expected);
+            assert_eq!(pending.formula().definition.name(), expected);
             assert_eq!(pending.width(), 137);
             assert_eq!(pending.height(), 79);
             app.spec = pending;

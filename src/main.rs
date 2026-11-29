@@ -1,11 +1,13 @@
 mod app;
 mod cli;
+#[cfg(test)]
 mod escape;
 mod formula;
 mod fractal;
-// The scalar IR generator is reused; the single-pixel wrapper remains for examples/tests.
-#[cfg_attr(not(test), allow(dead_code))]
+// Historical hard-coded kernels remain as reference tests and standalone benchmarks.
+#[cfg(test)]
 mod jit;
+#[cfg(test)]
 mod jit4;
 mod render;
 

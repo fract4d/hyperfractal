@@ -42,6 +42,40 @@ impl Drop for Files {
     }
 }
 
+struct Directory(PathBuf);
+
+impl Directory {
+    fn new() -> Self {
+        let path = Files::new().params.with_extension("dir");
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+}
+
+impl Drop for Directory {
+    fn drop(&mut self) {
+        if let Err(error) = fs::remove_dir_all(&self.0) {
+            eprintln!("Cannot clean up {}: {error}", self.0.display());
+        }
+    }
+}
+
+fn constant_formula(entry: &str, count: u32) -> String {
+    format!(
+        "{entry} {{\nloop:\nz = #pixel\nbailout:\nfalse\nfinal:\n#numiter = {}\n}}\n",
+        count - 1
+    )
+}
+
+fn color(count: u8) -> [u8; 4] {
+    [
+        count.wrapping_mul(9),
+        count.wrapping_mul(5),
+        80u8.wrapping_add(count.wrapping_mul(13)),
+        255,
+    ]
+}
+
 fn assert_failure(output: Output, message: &str) {
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -192,7 +226,7 @@ fn formula_json_selection_and_runtime_failures_are_reported() {
         (serde_json::json!({"entry":"missing"}), "entry"),
         (
             serde_json::json!({"file":"nonexistent-formula.frm"}),
-            "Cannot read formula",
+            "Cannot find formula",
         ),
         (
             serde_json::json!({"parameters":{"scale":0}}),
@@ -227,6 +261,193 @@ fn formula_json_selection_and_runtime_failures_are_reported() {
     neither.as_object_mut().unwrap().remove("formula");
     fs::write(&files.params, serde_json::to_vec(&neither).unwrap()).unwrap();
     assert_failure(files.command().output().unwrap(), "exactly one");
+}
+
+#[test]
+fn formula_search_path_is_ordered_and_explicit_paths_bypass_it() {
+    let directory = Directory::new();
+    for name in ["first", "second", "params"] {
+        fs::create_dir(directory.0.join(name)).unwrap();
+    }
+    fs::write(
+        directory.0.join("second").join("probe.frm"),
+        constant_formula("Probe", 7),
+    )
+    .unwrap();
+    fs::write(
+        directory.0.join("params").join("probe.frm"),
+        constant_formula("Probe", 9),
+    )
+    .unwrap();
+    let files = Files::new();
+    let params_path = directory.0.join("params").join("view.params");
+    let mut parameters = serde_json::json!({
+        "x":0,"y":0,"width":1,"xsize":1,"ysize":1,"iterations":20,
+        "formula":{"file":"probe.frm","entry":"Probe"}
+    });
+    let command = |paths: [&str; 2]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_hyperfractal"));
+        command
+            .current_dir(&directory.0)
+            .arg(&params_path)
+            .arg("--render")
+            .arg(&files.png);
+        for path in paths {
+            command.arg("--formula-path").arg(path);
+        }
+        command
+    };
+    fs::write(&params_path, serde_json::to_vec(&parameters).unwrap()).unwrap();
+    let output = command(["first", "second"]).output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(read_png(&files.png).1, color(7));
+    fs::write(
+        directory.0.join("first").join("probe.frm"),
+        constant_formula("Probe", 3),
+    )
+    .unwrap();
+    for (paths, count) in [(["first", "second"], 3), (["second", "first"], 7)] {
+        let output = command(paths).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(read_png(&files.png).1, color(count));
+    }
+    for (path, count) in [
+        (PathBuf::from(".").join("probe.frm"), 9),
+        (directory.0.join("first").join("probe.frm"), 3),
+    ] {
+        parameters["formula"]["file"] = serde_json::json!(path);
+        fs::write(&params_path, serde_json::to_vec(&parameters).unwrap()).unwrap();
+        let output = command(["second", "first"]).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(read_png(&files.png).1, color(count));
+    }
+    parameters["formula"]["file"] = serde_json::json!("probe.frm");
+    fs::write(&params_path, serde_json::to_vec(&parameters).unwrap()).unwrap();
+    fs::write(
+        directory.0.join("first").join("probe.frm"),
+        constant_formula("Other", 3),
+    )
+    .unwrap();
+    assert_failure(
+        command(["first", "second"]).output().unwrap(),
+        "missing or ambiguous",
+    );
+    parameters["formula"]["file"] = serde_json::json!("missing.frm");
+    fs::write(&params_path, serde_json::to_vec(&parameters).unwrap()).unwrap();
+    assert_failure(
+        command(["first", "second"]).output().unwrap(),
+        "Cannot find formula missing.frm in search path: first, second",
+    );
+}
+
+#[test]
+fn startup_and_function_aliases_resolve_gf4d_through_the_formula_search_path() {
+    let directory = Directory::new();
+    fs::create_dir(directory.0.join("override")).unwrap();
+    fs::write(
+        directory.0.join("override").join("gf4d.frm"),
+        constant_formula("Mandelbrot", 3) + &constant_formula("Burning Ship", 7),
+    )
+    .unwrap();
+    let files = Files::new();
+    let mut startup = Command::new(env!("CARGO_BIN_EXE_hyperfractal"));
+    startup
+        .current_dir(&directory.0)
+        .arg("--render")
+        .arg(&files.png);
+    assert_failure(startup.output().unwrap(), "Cannot find formula gf4d.frm");
+    let output = startup
+        .arg("--formula-path")
+        .arg("override")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let (info, pixels) = read_png(&files.png);
+    assert_eq!((info.width, info.height), (1024, 768));
+    assert!(pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .all(|pixel| *pixel == color(3)));
+    for (function, count) in [("mandelbrot", 3), ("burning_ship", 7)] {
+        fs::write(
+            &files.params,
+            serde_json::to_vec(&serde_json::json!({
+                "x":2,"y":0,"width":1,"xsize":1,"ysize":1,"iterations":20,
+                "function":function
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let output = files
+            .command()
+            .current_dir(&directory.0)
+            .arg("--formula-path")
+            .arg("override")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(read_png(&files.png).1, color(count));
+    }
+    fs::create_dir(directory.0.join("formulas")).unwrap();
+    fs::write(
+        directory.0.join("formulas").join("gf4d.frm"),
+        constant_formula("Mandelbrot", 1) + &constant_formula("Burning Ship", 2),
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_hyperfractal"))
+        .current_dir(&directory.0)
+        .arg("--render")
+        .arg(&files.png)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(read_png(&files.png)
+        .1
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .all(|pixel| *pixel == color(1)));
+    fs::write(
+        &files.params,
+        serde_json::to_vec(&serde_json::json!({
+            "x":0,"y":0,"width":1,"xsize":1,"ysize":1,"iterations":20,
+            "formula":{"file":"gf4d.frm","entry":"Burning Ship"}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let output = files.command().current_dir(&directory.0).output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(read_png(&files.png).1, color(2));
 }
 
 #[test]

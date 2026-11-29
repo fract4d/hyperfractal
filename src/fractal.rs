@@ -3,12 +3,13 @@ use std::{
     sync::atomic::{AtomicU32, Ordering},
 };
 
-use crate::escape::{Counts, Fractal, Points};
+pub(crate) type Points = [[f64; 2]; 4];
+pub(crate) type Counts = Option<[u32; 4]>;
 
 pub const MAX_DIMENSION: u32 = 4096;
 pub const TILE_SIDE: u32 = 64;
 
-/// Immutable image dimensions, fractal choice, and view parameters shared by workers.
+/// Immutable image dimensions, formula selection, and view parameters shared by workers.
 #[derive(Clone, Debug)]
 pub struct RenderSpec {
     width: u32,
@@ -17,8 +18,7 @@ pub struct RenderSpec {
     center: [f64; 2],
     span: f64,
     iterations: u32,
-    fractal: Fractal,
-    formula: Option<crate::formula::Selection>,
+    formula: crate::formula::Selection,
 }
 
 /// Immutable pixel bounds of a nonempty tile with non-overflowing edges.
@@ -90,6 +90,7 @@ impl RenderSpec {
         center: [f64; 2],
         span: f64,
         iterations: u32,
+        formula: crate::formula::Selection,
     ) -> io::Result<Self> {
         if width == 0 || height == 0 || width > MAX_DIMENSION || height > MAX_DIMENSION {
             return Err(io::Error::new(
@@ -113,6 +114,18 @@ impl RenderSpec {
                 "Fractal bounds must be finite, the span positive, and the iteration limit nonzero",
             ));
         }
+        i32::try_from(iterations).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Formula iteration limit exceeds signed 32-bit range",
+            )
+        })?;
+        if !(3.5 / span).is_finite() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Formula magnification exceeds finite range",
+            ));
+        }
         let byte_len = (width as usize)
             .checked_mul(height as usize)
             .and_then(|pixels| pixels.checked_mul(4))
@@ -124,49 +137,25 @@ impl RenderSpec {
             center,
             span,
             iterations,
-            fractal: Fractal::Mandelbrot,
-            formula: None,
+            formula,
         })
     }
 
-    pub fn mandelbrot() -> Self {
-        Self::new(1024, 768, [-0.5, 0.0], 3.5, 1000)
-            .expect("default Mandelbrot parameters are valid")
+    pub fn default_view(formula: crate::formula::Selection) -> io::Result<Self> {
+        Self::new(1024, 768, [-0.5, 0.0], 3.5, 1000, formula)
     }
 
     pub fn width(&self) -> u32 {
         self.width
     }
 
-    pub(crate) fn fractal(&self) -> Fractal {
-        self.fractal
+    pub(crate) fn formula(&self) -> &crate::formula::Selection {
+        &self.formula
     }
 
-    pub(crate) fn with_fractal(mut self, fractal: Fractal) -> Self {
-        self.fractal = fractal;
-        self.formula = None;
+    pub(crate) fn with_formula(mut self, formula: crate::formula::Selection) -> Self {
+        self.formula = formula;
         self
-    }
-
-    pub(crate) fn formula(&self) -> Option<&crate::formula::Selection> {
-        self.formula.as_ref()
-    }
-
-    pub(crate) fn with_formula(mut self, formula: crate::formula::Selection) -> io::Result<Self> {
-        i32::try_from(self.iterations).map_err(|_| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "Formula iteration limit exceeds signed 32-bit range",
-            )
-        })?;
-        if !(3.5 / self.span).is_finite() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "Formula magnification exceeds finite range",
-            ));
-        }
-        self.formula = Some(formula);
-        Ok(self)
     }
 
     pub(crate) fn formula_context(&self) -> hyperfractal::compiler::scalar::Context {
@@ -217,14 +206,8 @@ impl RenderSpec {
             center,
             self.span * scale,
             self.iterations,
+            self.formula.clone(),
         )
-        .and_then(|mut spec| {
-            spec.fractal = self.fractal;
-            match &self.formula {
-                Some(formula) => spec.with_formula(formula.clone()),
-                None => Ok(spec),
-            }
-        })
     }
 
     fn coordinate(&self, x: f64, y: f64) -> [f64; 2] {
@@ -245,7 +228,7 @@ impl RenderSpec {
         self.compute_tile_checked(rect, cancelled, |points, limit, flag| {
             Ok(escape4(points, limit, flag))
         })
-        .expect("An infallible builtin evaluator cannot fail")
+        .expect("An infallible evaluator cannot fail")
     }
 
     pub(crate) fn compute_tile_checked(
@@ -296,14 +279,40 @@ impl RenderSpec {
 }
 
 #[cfg(test)]
+pub(crate) fn test_spec(
+    width: u32,
+    height: u32,
+    center: [f64; 2],
+    span: f64,
+    iterations: u32,
+) -> io::Result<RenderSpec> {
+    RenderSpec::new(
+        width,
+        height,
+        center,
+        span,
+        iterations,
+        crate::formula::standard_library().select(
+            "Mandelbrot",
+            &Default::default(),
+            &Default::default(),
+        )?,
+    )
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::escape::escape4 as native_escape4;
 
     #[test]
     fn switching_fractals_preserves_the_view_and_zoom_keeps_the_choice() {
-        let original = RenderSpec::new(137, 79, [-1.5, -0.5], 1.25, 200).unwrap();
-        let ship = original.clone().with_fractal(Fractal::BurningShip);
+        let original = test_spec(137, 79, [-1.5, -0.5], 1.25, 200).unwrap();
+        let ship = original.clone().with_formula(
+            crate::formula::standard_library()
+                .select("Burning Ship", &Default::default(), &Default::default())
+                .unwrap(),
+        );
         assert_eq!(
             (
                 ship.width,
@@ -323,18 +332,22 @@ mod tests {
             ),
         );
         let zoomed = ship.zoom_at([0.25, 0.75], 0.5).unwrap();
-        assert_eq!(zoomed.fractal(), Fractal::BurningShip);
+        assert_eq!(zoomed.formula().definition.name(), "Burning Ship");
+        assert!(std::sync::Arc::ptr_eq(
+            &ship.formula().definition,
+            &zoomed.formula().definition
+        ));
         assert_eq!(
             zoomed.center,
             original.coordinate(0.25 * 137.0, 0.75 * 79.0)
         );
         assert_eq!(zoomed.span, original.span * 0.5);
-        assert_eq!(original.fractal(), Fractal::Mandelbrot);
+        assert_eq!(original.formula().definition.name(), "Mandelbrot");
     }
 
     #[test]
     fn compute_tile_batches_rows_and_pads_only_unused_lanes() {
-        let spec = RenderSpec::new(7, 3, [0.0, 0.0], 7.0, 10).unwrap();
+        let spec = test_spec(7, 3, [0.0, 0.0], 7.0, 10).unwrap();
         let calls = std::cell::RefCell::new(Vec::new());
         let pixels = spec
             .compute_tile(
@@ -361,7 +374,7 @@ mod tests {
 
     #[test]
     fn pixel_centers_preserve_aspect_and_imaginary_axis_orientation() {
-        let spec = RenderSpec::new(4, 2, [0.0, 0.0], 4.0, 10).unwrap();
+        let spec = test_spec(4, 2, [0.0, 0.0], 4.0, 10).unwrap();
         assert_eq!(spec.coordinate(0.5, 0.5), [-1.5, 0.5]);
         assert_eq!(spec.coordinate(3.5, 1.5), [1.5, -0.5]);
         assert_eq!(spec.tile(0), Some(TileRect::new(0, 0, 4, 2)));
@@ -376,15 +389,17 @@ mod tests {
             (1, 1, [f64::NAN, 0.0], 1.0, 1),
             (1, 1, [0.0, 0.0], -1.0, 1),
             (1, 1, [0.0, 0.0], 1.0, 0),
+            (1, 1, [0.0, 0.0], 1.0, u32::MAX),
+            (1, 1, [0.0, 0.0], f64::from_bits(1), 1),
             (1, 4096, [0.0, 0.0], f64::MAX, 1),
         ] {
-            assert!(RenderSpec::new(width, height, center, span, iterations).is_err());
+            assert!(test_spec(width, height, center, span, iterations).is_err());
         }
     }
 
     #[test]
     fn zoom_recenters_on_the_clicked_point_and_preserves_render_settings() {
-        let spec = RenderSpec::new(800, 400, [1.0, -2.0], 8.0, 37).unwrap();
+        let spec = test_spec(800, 400, [1.0, -2.0], 8.0, 37).unwrap();
         for (scale, span, top_left) in [(0.5, 4.0, [1.0, 0.0]), (2.0, 16.0, [-5.0, 3.0])] {
             let zoomed = spec.zoom_at([0.75, 0.25], scale).unwrap();
             assert_eq!(zoomed.coordinate(400.0, 200.0), [3.0, -1.0]);
@@ -399,15 +414,15 @@ mod tests {
 
     #[test]
     fn zoom_rejects_span_overflow_and_underflow() {
-        for (span, scale) in [(f64::MAX, 2.0), (f64::from_bits(1), 0.5)] {
-            let spec = RenderSpec::new(1, 1, [0.0, 0.0], span, 10).unwrap();
+        for (span, scale) in [(f64::MAX, 2.0), (2e-308, 0.5)] {
+            let spec = test_spec(1, 1, [0.0, 0.0], span, 10).unwrap();
             assert!(spec.zoom_at([0.5, 0.5], scale).is_err());
         }
     }
 
     #[test]
     fn selected_rectangle_fills_the_new_view() {
-        let spec = RenderSpec::new(800, 400, [1.0, -2.0], 8.0, 37).unwrap();
+        let spec = test_spec(800, 400, [1.0, -2.0], 8.0, 37).unwrap();
         let zoomed = spec.zoom_at([0.5, 0.5], 0.5).unwrap();
         assert_eq!(zoomed.coordinate(0.0, 0.0), spec.coordinate(200.0, 100.0));
         assert_eq!(
@@ -440,7 +455,7 @@ mod tests {
 
     #[test]
     fn compute_tile_rejects_rectangles_outside_its_image() {
-        let spec = RenderSpec::new(1, 1, [0.0, 0.0], 1.0, 10).unwrap();
+        let spec = test_spec(1, 1, [0.0, 0.0], 1.0, 10).unwrap();
         for rect in [TileRect::new(1, 0, 1, 1), TileRect::new(0, 1, 1, 1)] {
             assert!(std::panic::catch_unwind(|| spec.compute_tile(
                 rect,

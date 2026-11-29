@@ -7,12 +7,14 @@ use std::{
 
 use serde::Deserialize;
 
-use crate::{escape::Fractal, fractal::RenderSpec};
+use crate::fractal::RenderSpec;
 
-pub const USAGE: &str = "Usage: hyperfractal [FILE.params] [--render FILE.png] [--debug]\n\
+pub const USAGE: &str =
+    "Usage: hyperfractal [FILE.params] [--render FILE.png] [--debug] [--formula-path DIR]...\n\
     Without --render, open the interactive viewer. With --render, save a PNG and exit.\n\
     --debug enables render-completion timing messages in the viewer.\n\
-    FILE.params selects either a builtin function or a formula file/entry with bindings.";
+    --formula-path sets ordered formula directories (repeatable; default: formulas).\n\
+    FILE.params selects a formula file/entry with bindings, or a gf4d.frm formula via function.";
 
 #[derive(Default, Debug)]
 pub struct Options {
@@ -20,6 +22,7 @@ pub struct Options {
     pub render: Option<PathBuf>,
     pub help: bool,
     pub debug: bool,
+    pub formula_paths: Vec<PathBuf>,
 }
 
 impl Options {
@@ -32,6 +35,15 @@ impl Options {
                 Some("--") => positional_only = true,
                 Some("--help" | "-h") => options.help = true,
                 Some("--debug") => options.debug = true,
+                Some("--formula-path") => {
+                    let directory = args
+                        .next()
+                        .ok_or_else(|| argument_error("--formula-path needs a directory"))?;
+                    if directory.is_empty() || directory.to_string_lossy().starts_with('-') {
+                        return Err(argument_error("--formula-path needs a directory"));
+                    }
+                    options.formula_paths.push(directory.into());
+                }
                 Some("--render") => {
                     if options.render.is_some() {
                         return Err(argument_error("--render was specified more than once"));
@@ -59,8 +71,17 @@ impl Options {
     }
 
     pub fn load_spec(&self) -> io::Result<RenderSpec> {
+        let search_path = if self.formula_paths.is_empty() {
+            crate::formula::SearchPath::default()
+        } else {
+            crate::formula::SearchPath::new(self.formula_paths.clone())
+        };
         let Some(path) = &self.params else {
-            return Ok(RenderSpec::mandelbrot());
+            return RenderSpec::default_view(
+                search_path
+                    .load(Path::new("gf4d.frm"), Path::new("."))?
+                    .select("Mandelbrot", &Default::default(), &Default::default())?,
+            );
         };
         let file = File::open(path).map_err(|error| {
             io::Error::new(
@@ -75,7 +96,10 @@ impl Options {
             )
         })?;
         parameters
-            .into_spec_at(path.parent().unwrap_or_else(|| Path::new(".")))
+            .into_spec_at(
+                path.parent().unwrap_or_else(|| Path::new(".")),
+                &search_path,
+            )
             .map_err(|error| {
                 io::Error::new(
                     error.kind(),
@@ -120,33 +144,46 @@ fn default_iterations() -> u32 {
 impl Parameters {
     #[cfg(test)]
     fn into_spec(self) -> io::Result<RenderSpec> {
-        self.into_spec_at(Path::new("."))
+        self.into_spec_at(Path::new("."), &crate::formula::SearchPath::default())
     }
-    fn into_spec_at(self, base: &Path) -> io::Result<RenderSpec> {
-        let spec = RenderSpec::new(
+    fn into_spec_at(
+        self,
+        base: &Path,
+        search_path: &crate::formula::SearchPath,
+    ) -> io::Result<RenderSpec> {
+        let selection = match (self.function, self.formula) {
+            (Some(function), None) => {
+                let entry = match function {
+                    Function::Mandelbrot => "Mandelbrot",
+                    Function::BurningShip => "Burning Ship",
+                };
+                search_path
+                    .load(Path::new("gf4d.frm"), Path::new("."))?
+                    .select(entry, &Default::default(), &Default::default())?
+            }
+            (None, Some(formula)) => formula.load(base, search_path)?,
+            _ => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "Specify exactly one of function or formula",
+                ))
+            }
+        };
+        RenderSpec::new(
             self.xsize,
             self.ysize,
             [self.x, self.y],
             self.width,
             self.iterations,
-        )?;
-        match (self.function, self.formula) {
-            (Some(function), None) => Ok(spec.with_fractal(match function {
-                Function::Mandelbrot => Fractal::Mandelbrot,
-                Function::BurningShip => Fractal::BurningShip,
-            })),
-            (None, Some(formula)) => spec.with_formula(formula.load(base)?),
-            _ => Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "Specify exactly one of function or formula",
-            )),
-        }
+            selection,
+        )
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hyperfractal::compiler::scalar::{Kernel, FATE_INSIDE};
     use std::sync::atomic::AtomicU32;
 
     fn parse(args: &[&str]) -> io::Result<Options> {
@@ -175,9 +212,29 @@ mod tests {
             vec!["--render", "a.png", "--render", "b.png"],
             vec!["a.params", "b.params"],
             vec!["--unknown"],
+            vec!["--formula-path"],
+            vec!["--formula-path", "--debug"],
+            vec!["--formula-path", ""],
         ] {
             assert!(parse(&args).is_err(), "{args:?}");
         }
+    }
+
+    #[test]
+    fn formula_path_arguments_preserve_directory_order() {
+        assert!(parse(&[]).unwrap().formula_paths.is_empty());
+        assert_eq!(
+            parse(&[
+                "--formula-path",
+                "custom",
+                "foo.params",
+                "--formula-path",
+                "formulas"
+            ])
+            .unwrap()
+            .formula_paths,
+            [PathBuf::from("custom"), PathBuf::from("formulas")]
+        );
     }
 
     #[test]
@@ -196,9 +253,9 @@ mod tests {
 
     #[test]
     fn json_parameters_define_the_view_and_fractal() {
-        for (function, fractal, count) in [
-            ("mandelbrot", Fractal::Mandelbrot, 3),
-            ("Burning Ship", Fractal::BurningShip, 0),
+        for (function, entry, count) in [
+            ("mandelbrot", "Mandelbrot", 3),
+            ("Burning Ship", "Burning Ship", 0),
         ] {
             let json = format!(
                 r#"{{"x":-1,"y":-1,"width":0.01,"xsize":3,"ysize":1,"function":"{function}"}}"#
@@ -207,9 +264,16 @@ mod tests {
             assert_eq!(parameters.iterations, 1000);
             let spec = parameters.into_spec().unwrap();
             assert_eq!(
-                (spec.width(), spec.height(), spec.fractal()),
-                (3, 1, fractal)
+                (
+                    spec.width(),
+                    spec.height(),
+                    spec.formula().definition.name()
+                ),
+                (3, 1, entry)
             );
+            let bindings = spec.formula().bindings().unwrap();
+            let kernel = Kernel::compile(&bindings).unwrap();
+            let parameters = kernel.parameter_block(&bindings).unwrap();
             let pixels = spec.compute_tile(
                 spec.tile(0).unwrap(),
                 &AtomicU32::new(0),
@@ -217,7 +281,23 @@ mod tests {
                     assert_eq!(points[1], [-1.0, -1.0]);
                     assert_eq!(limit, 1000);
                     assert!((points[1][0] - points[0][0] - 0.01 / 3.0).abs() < f64::EPSILON);
-                    let counts = fractal.escape4()(points, limit, flag).unwrap();
+                    let counts = points.map(|pixel| {
+                        let result = kernel
+                            .call(
+                                &hyperfractal::compiler::scalar::Context {
+                                    pixel,
+                                    ..spec.formula_context()
+                                },
+                                &parameters,
+                                flag,
+                            )
+                            .unwrap();
+                        if result.fate & FATE_INSIDE != 0 {
+                            0
+                        } else {
+                            (result.numiter + 1) as u32
+                        }
+                    });
                     assert_eq!(counts[1], count);
                     Some(counts)
                 },

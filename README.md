@@ -1,9 +1,12 @@
 # hyperfractal
-An incremental CPU Mandelbrot and Burning Ship viewer with headless PNG rendering.
+An incremental CPU formula-based fractal viewer with headless PNG rendering.
 
 ## Running
 
 Run `cargo run --release` to open the Mandelbrot image in a desktop window.
+Startup searches for `gf4d.frm` and selects its `Mandelbrot` entry. The default
+formula search directory is `formulas`, relative to the working directory, so
+running from the repository root finds the supplied library.
 Pass a JSON parameter file to choose the initial view:
 
 ```text
@@ -38,10 +41,12 @@ Example `foo.params`:
 view span, not a pixel count. `xsize` and `ysize` are image dimensions in pixels;
 the vertical span follows their aspect ratio. `function` is `mandelbrot` or
 `burning_ship` (the display names `Mandelbrot` and `Burning Ship` also work).
+These are aliases for the `Mandelbrot` and `Burning Ship` entries in `gf4d.frm`,
+resolved through the same formula search path; they are not special renderers.
 All view/dimension fields are required; `iterations` defaults to 1000.
 Specify exactly one of `function` or `formula` (see below).
 Unknown fields/functions are rejected. Dimensions must be 1 through 4096, view
-bounds finite, width positive, and iterations a positive integer.
+bounds finite, width positive, and iterations a positive signed 32-bit integer.
 
 Completed tiles appear while background workers calculate the remaining image.
 Press **R** to cancel the current calculation and restart it. The window remains
@@ -67,8 +72,8 @@ The initial image is 1024 x 768, with 1000 iterations per pixel and f64 arithmet
 Mandelbrot starts with `z = 0` and iterates `z = z*z + c`. Burning Ship instead
 takes the absolute values of both components of `z` before squaring on each
 iteration: `z = (abs(Re(z)) + i*abs(Im(z)))^2 + c`.
-Both escape when the squared magnitude exceeds four.
-Default parameters are set by `RenderSpec::mandelbrot()` in `src/fractal.rs`;
+Their default formula bailout stops when the squared magnitude is at least four.
+Default view parameters are set by `RenderSpec::default_view()` in `src/fractal.rs`;
 drag-to-pan and GPU calculation are
 not implemented yet. Requested dimensions must be between 1 and 4096 on each
 axis and fit the active GPU's texture limits.
@@ -77,22 +82,20 @@ axis and fit the active GPU's texture limits.
 
 - A persistent worker pool uses one fewer logical CPU than available (at least
   one worker). A coordinator prepares image storage off the GUI thread.
-- Each worker compiles its Cranelift JIT module once at startup and reuses it
-  across render requests. Compilation and executable-memory ownership stay on that
+- Each worker compiles the selected formula with the Cranelift scalar backend and
+  caches its last specialization across render requests. Compilation and
+  executable-memory ownership stay on that
   worker thread; shutdown joins workers after their final calls. Compilation errors
   use the existing logged, on-screen render-failure path, without a Rust fallback.
-  Both builtin fractals are compiled at worker startup, so switching does not recompile
-  kernels or add a formula-selection branch inside their iteration loops.
-  Native Mandelbrot and Burning Ship have separate scalar and batch functions.
-  Evaluators are selected once per render job and invoked indirectly for each
-  batch, without passing a fractal choice into the escape calls.
+  Mandelbrot, Burning Ship, and all other formulas follow the same compiler and
+  renderer path. Numeric changes reuse compiled code; changing the definition or
+  function choices compiles a new specialization without reparsing the library.
 - Workers calculate private 64 x 64 RGBA tiles. A bounded, cancellation-aware
   results queue transfers ownership to the GUI; workers never modify its live
   image or access ImGui/GPU objects.
-- Tile calculation uses the SIMD `escape4` kernel: four neighboring horizontal
-  pixels in two `F64X2` vectors, with per-lane first-escape counts. Short batches
+- Tile calculation batches four neighboring horizontal pixels into four scalar
+  formula calls. Short batches
   at row/tile edges duplicate the last valid point and discard the padding results.
-  The viewer retains Cranelift's `none` optimization level.
 - Tile geometry is validated at construction with assertions for internal
   inconsistencies. Render-parameter validation still returns recoverable errors;
   buffer-size overflow after dimension validation is an internal invariant failure.
@@ -101,7 +104,8 @@ axis and fit the active GPU's texture limits.
   and allocations can exceed the time budget; this is not a real-time guarantee.
 - Render-generation IDs reject obsolete tiles. Restart clears the display and
   cancellation interrupts both computation and blocked publication. Each generation
-  owns an atomic cancellation flag; kernels poll it every 64 iterations. Cancelling
+  owns an atomic cancellation flag; formula kernels poll it at orbit and user-loop
+  backedges. Cancelling
   also disconnects a channel to wake publishers blocked on the results queue.
 - Background wakeups keep progress moving without continuously redrawing an idle
   image. Errors are logged and shown instead of leaving progress silently stalled.
@@ -278,7 +282,7 @@ compilation does not imply corpus-wide numerical execution equivalence.
 
 ### Formula rendering and controls (phase 5)
 
-Both the viewer and `--render` accept an orbit formula instead of a builtin:
+Both the viewer and `--render` use orbit formulas:
 
 ```json
 {
@@ -289,7 +293,7 @@ Both the viewer and `--render` accept an orbit formula instead of a builtin:
   "ysize": 768,
   "iterations": 1000,
   "formula": {
-    "file": "formulas\\gf4d.frm",
+    "file": "gf4d.frm",
     "entry": "Mandelbrot",
     "parameters": {"bailout": 4.0},
     "functions": {"bailfunc": "cmag"}
@@ -297,7 +301,19 @@ Both the viewer and `--render` accept an orbit formula instead of a builtin:
 }
 ```
 
-Formula paths are relative to the JSON file, not the working directory.
+Bare filenames such as `gf4d.frm` are searched in each formula directory in order.
+The default search path is `formulas`, relative to the working directory.
+Repeat `--formula-path DIR` to replace it with an explicit ordered list:
+
+```text
+hyperfractal foo.params --formula-path custom --formula-path formulas
+hyperfractal --formula-path C:\path\to\formulas
+```
+
+Explicit relative paths, such as `.\local.frm` or `subdir\local.frm`, resolve
+relative to the JSON file and bypass the search path. Absolute paths also bypass
+it. A missing file reports the searched directories; an existing but unreadable
+or invalid library produces an error rather than falling back to another copy.
 Entry and binding names are case-insensitive; the `@` prefix is optional.
 Unspecified bindings retain source defaults. Bool/int/float parameters accept
 their corresponding JSON values, complex parameters accept `[real, imaginary]`,
@@ -306,10 +322,17 @@ function signatures, unknown names, and unsupported execution are validated.
 Formula iteration limits must be positive and fit a signed 32-bit integer.
 Provide context-dependent defaults explicitly in JSON.
 
-Open **Formula controls**, enter a library path, and click **Load formula file**.
-Choose an entry or click **Use entry**. Schema-driven controls expose numeric,
-complex, bool, enum, and function values, with captions and hint/bounds tooltips.
-The **Fractal** menu can switch between builtins and the last selected formula.
+**Formula controls** are always visible in a scrollable vertical panel to the
+right of the image. Startup loads `gf4d.frm` through the search path and displays
+the Mandelbrot controls without opening a file picker. The initial image already
+uses the formula compiler; editing controls never switches renderer modes.
+
+Click **Choose formula file...** to open a native file selection dialog.
+Cancelling keeps the current view and settings. Choose a **Fractal** entry or click
+**Use entry**. Schema-driven controls expose numeric, complex, bool, enum, and
+function values, with labels above the fields and hint/bounds tooltips.
+The **Fractal** menu lists the selected library's entries, including Mandelbrot
+and Burning Ship in `gf4d.frm`.
 Invalid edits are logged and shown without replacing the current view.
 
 Libraries are parsed once per explicit load; analyzed entries are cached and
@@ -319,12 +342,12 @@ without reparsing or regenerating code. Function edits cancel the old generation
 and compile replacement code on each worker from the existing definition.
 New library loads create new definitions and specializations.
 
-Formula batches initially use four scalar calls, retaining the optimized SIMD
-path for builtins. Context uses each pixel, the view center, magnification
+All formula batches initially use four scalar calls. Context uses each pixel,
+the view center, magnification
 `3.5 / width`, zero `zwpixel`, and the scalar default tolerance `1e-9`.
 The fixed palette uses `numiter + 1` for non-solid points without the inside
 fate bit; inside/solid points are black. This honors final fate changes and the
-formula's actual bailout, rather than changing `< 4` into the builtin's `> 4`.
+formula's actual bailout, including its comparison at the escape boundary.
 Invalid escape counters and integer arithmetic errors are explicit render
 failures, not black pixels or fallback calculations. Coloring formulas,
 transforms, composition, resource/color execution, and generic SIMD remain
@@ -341,8 +364,7 @@ cargo run -- tests\fixtures\formula_mandelbrot.params
 ```
 
 Python is needed only for regeneration, not building or running the Rust compiler.
-Cranelift generation and user-formula CLI/viewer rendering remain later phases;
-the two built-in fractals and existing JSON parameter files are unchanged.
+Existing `function` JSON fields remain supported as formula-entry aliases.
 
 ### Image regression fixtures
 
@@ -374,10 +396,9 @@ iteration, and -1 means cancelled. The pointer addresses an `AtomicU32` flag.
 Both kernels poll cancellation every 64 iterations; Rust uses relaxed atomic loads
 and Cranelift uses its sequentially consistent `atomic_load` instruction.
 The owning JIT module and borrowed atomic flag stay alive throughout each call.
-The scalar example's safe wrapper returns `Orbit` variants. The GUI uses the
-four-point SIMD wrapper described below; the benchmark and viewer share the same
-batch JIT implementation. The original Rust kernels remain references for tests
-and benchmarking. User formulas are not implemented.
+The scalar example's safe wrapper returns `Orbit` variants. These hard-coded
+Rust and JIT kernels remain historical references for tests and standalone
+benchmarks; the viewer uses the formula compiler described above.
 Generated code runs with the process's privileges, not in a sandbox.
 The Rust, scalar JIT, and SIMD batch kernels implement both fractals; the existing
 benchmark workloads remain Mandelbrot workloads.
@@ -413,7 +434,8 @@ Criterion runs cases separately rather than using the former rotating-order harn
 Run `cargo bench --bench escape4_benchmark` to compare `escape4` in
 plain Rust, four sequential scalar Cranelift calls inside one native batch call,
 and two `F64X2` vectors processing all four pixels in lockstep. The scalar batch
-reuses the scalar IR generator; the viewer uses the SIMD batch implementation.
+reuses the scalar IR generator. Neither experimental batch implementation is
+used by the viewer.
 
 Each implementation takes four `[real, imaginary]` points, an iteration limit,
 and the same atomic cancellation flag, and returns `Option<[u32; 4]>`. Counts are

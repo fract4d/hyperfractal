@@ -8,6 +8,11 @@ use std::{
 };
 
 use crossbeam_channel::{bounded, select, Receiver, Sender, TryRecvError};
+use hyperfractal::compiler::{
+    bindings::FunctionBinding,
+    scalar::{Context, Kernel, ParameterBlock, Status, FATE_INSIDE},
+    typed::Definition,
+};
 
 use crate::{
     fractal::{RenderSpec, TileRect},
@@ -103,6 +108,7 @@ impl CpuImage {
 pub enum RenderMessage {
     Ready(CpuImage),
     Tile(CompletedTile),
+    Failed(io::Error),
 }
 
 /// Receives image preparation and tile results for a single render request.
@@ -138,6 +144,21 @@ struct RenderJob {
 
 // Checks cancellation and publishes results with interruptible backpressure.
 impl RenderJob {
+    fn fail(&self, error: io::Error, wake: &Wake) {
+        if self
+            .cancel_flag
+            .compare_exchange(0, 1, Ordering::Relaxed, Ordering::Relaxed)
+            .is_err()
+        {
+            return;
+        }
+        select! {
+            recv(self.cancelled) -> _ => {},
+            send(self.results, RenderMessage::Failed(error)) -> result => {
+                if result.is_ok() { wake(); }
+            }
+        }
+    }
     fn is_cancelled(&self) -> bool {
         self.cancel_flag.load(Ordering::Relaxed) != 0
     }
@@ -360,7 +381,10 @@ impl RenderEngine {
     fn receive(&mut self, session: &RenderSession) -> io::Result<RenderMessage> {
         self.poll_health()?;
         select! {
-            recv(session.receiver) -> message => message.map_err(|_| io::Error::other("Render results disconnected")),
+            recv(session.receiver) -> message => match message.map_err(|_| io::Error::other("Render results disconnected"))? {
+                RenderMessage::Failed(error) => Err(error),
+                message => Ok(message),
+            },
             recv(self.exited) -> name => {
                 let name = name.map_err(|_| io::Error::other("Background thread notifications disconnected"))?;
                 self.stop()?;
@@ -489,6 +513,7 @@ fn compute(shared: &Shared, wake: &Wake) -> io::Result<()> {
     let burning_ship =
         JitEscape4::new(crate::escape::Fractal::BurningShip, "none").map_err(io::Error::other)?;
     let mut last_id = 0;
+    let mut formula_cache = FormulaCache::default();
     loop {
         let job = {
             let mut state = shared.lock()?;
@@ -505,39 +530,400 @@ fn compute(shared: &Shared, wake: &Wake) -> io::Result<()> {
             }
         };
         last_id = job.id;
-        let kernel = match job.spec.fractal() {
-            crate::escape::Fractal::Mandelbrot => &mandelbrot,
-            crate::escape::Fractal::BurningShip => &burning_ship,
+        let result = if let Some(selection) = job.spec.formula() {
+            formula_cache
+                .prepare(selection)
+                .and_then(|(kernel, parameters)| {
+                    let context = job.spec.formula_context();
+                    render_tiles(&job, wake, |points, _, flag| {
+                        formula_escape4(
+                            kernel,
+                            &parameters,
+                            context,
+                            points,
+                            flag,
+                            selection.definition.name(),
+                        )
+                    })
+                })
+        } else {
+            let kernel = match job.spec.fractal() {
+                crate::escape::Fractal::Mandelbrot => &mandelbrot,
+                crate::escape::Fractal::BurningShip => &burning_ship,
+            };
+            let escape4 = kernel.evaluator(true);
+            render_tiles(&job, wake, |points, limit, flag| {
+                Ok(escape4(points, limit, flag))
+            })
         };
-        let escape4 = kernel.evaluator(true);
-        while !job.is_cancelled() {
-            let index = job.next_tile.fetch_add(1, Ordering::Relaxed);
-            let Some(rect) = job.spec.tile(index) else {
-                break;
-            };
-            let Some(pixels) = job.spec.compute_tile(rect, &job.cancel_flag, &escape4) else {
-                break;
-            };
-            if !job.publish(
-                RenderMessage::Tile(CompletedTile {
-                    id: job.id,
-                    index,
-                    rect,
-                    pixels,
-                }),
-                wake,
-            ) {
-                break;
+        if let Err(error) = result {
+            job.fail(error, wake);
+        }
+    }
+}
+
+fn render_tiles(
+    job: &RenderJob,
+    wake: &Wake,
+    escape4: impl Fn(&crate::escape::Points, u32, &AtomicU32) -> io::Result<crate::escape::Counts>,
+) -> io::Result<()> {
+    while !job.is_cancelled() {
+        let index = job.next_tile.fetch_add(1, Ordering::Relaxed);
+        let Some(rect) = job.spec.tile(index) else {
+            break;
+        };
+        let Some(pixels) = job
+            .spec
+            .compute_tile_checked(rect, &job.cancel_flag, &escape4)?
+        else {
+            break;
+        };
+        if !job.publish(
+            RenderMessage::Tile(CompletedTile {
+                id: job.id,
+                index,
+                rect,
+                pixels,
+            }),
+            wake,
+        ) {
+            break;
+        }
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+struct FormulaCache {
+    compiled: Option<CompiledFormula>,
+    #[cfg(test)]
+    compilations: usize,
+}
+
+struct CompiledFormula {
+    definition: Arc<Definition>,
+    functions: Vec<FunctionBinding>,
+    kernel: Kernel,
+}
+
+impl FormulaCache {
+    fn prepare(
+        &mut self,
+        selection: &crate::formula::Selection,
+    ) -> io::Result<(&Kernel, ParameterBlock)> {
+        let bindings = selection.bindings()?;
+        let matches = self.compiled.as_ref().is_some_and(|compiled| {
+            Arc::ptr_eq(&compiled.definition, &selection.definition)
+                && compiled.functions == bindings.functions()
+        });
+        if !matches {
+            let kernel = Kernel::compile(&bindings).map_err(io::Error::other)?;
+            self.compiled = Some(CompiledFormula {
+                definition: Arc::clone(&selection.definition),
+                functions: bindings.functions().to_vec(),
+                kernel,
+            });
+            #[cfg(test)]
+            {
+                self.compilations += 1;
+            }
+        }
+        let kernel = &self.compiled.as_ref().expect("prepared kernel").kernel;
+        Ok((
+            kernel,
+            kernel
+                .parameter_block(&bindings)
+                .map_err(io::Error::other)?,
+        ))
+    }
+}
+
+fn formula_escape4(
+    kernel: &Kernel,
+    parameters: &ParameterBlock,
+    context: Context,
+    points: &crate::escape::Points,
+    flag: &AtomicU32,
+    name: &str,
+) -> io::Result<crate::escape::Counts> {
+    let mut counts = [0; 4];
+    for (lane, pixel) in points.iter().enumerate() {
+        let result = kernel
+            .call(
+                &Context {
+                    pixel: *pixel,
+                    ..context
+                },
+                parameters,
+                flag,
+            )
+            .map_err(io::Error::other)?;
+        match result.status {
+            Status::Cancelled => return Ok(None),
+            Status::ArithmeticError => {
+                return Err(io::Error::other(format!(
+                    "Formula '{name}' arithmetic error at {pixel:?}"
+                )))
+            }
+            Status::Escaped | Status::Interior => {
+                if result.fate & FATE_INSIDE == 0 && !result.solid {
+                    counts[lane] = u32::try_from(i64::from(result.numiter) + 1)
+                        .ok()
+                        .filter(|count| *count > 0)
+                        .ok_or_else(|| {
+                            io::Error::other(format!(
+                                "Formula '{name}' returned an invalid escape counter {}",
+                                result.numiter
+                            ))
+                        })?;
+                }
             }
         }
     }
+    Ok(Some(counts))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::escape::{burning_ship_escape4, Fractal};
+    use hyperfractal::compiler::typed::Constant;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn formula_cache_reuses_code_for_numeric_changes_and_specializes_function_changes() {
+        let library = crate::formula::fixture_library();
+        let selection = library
+            .select("Dynamic", &Default::default(), &Default::default())
+            .unwrap();
+        let scale = selection
+            .definition
+            .parameters()
+            .iter()
+            .find(|p| p.name == "@scale")
+            .unwrap()
+            .id;
+        let warp = selection.definition.function_parameters()[0].id;
+        let numeric = selection.with_value(scale, Constant::Float(2.0)).unwrap();
+        let cosine = selection.with_function(warp, "cos").unwrap();
+        let enabled = selection
+            .definition
+            .parameters()
+            .iter()
+            .find(|p| p.name == "@enabled")
+            .unwrap()
+            .id;
+        let mode = selection
+            .definition
+            .parameters()
+            .iter()
+            .find(|p| p.name == "@mode")
+            .unwrap()
+            .id;
+        let disabled = selection
+            .with_value(enabled, Constant::Bool(false))
+            .unwrap();
+        let solid = selection.with_value(mode, Constant::Int(1)).unwrap();
+        let mut cache = FormulaCache::default();
+        let flag = AtomicU32::new(0);
+        for (selection, expected, compilations) in [
+            (&selection, 3, 1),
+            (&numeric, 2, 1),
+            (&disabled, 1, 1),
+            (&solid, 0, 1),
+            (&cosine, 4, 2),
+            (&cosine, 4, 2),
+        ] {
+            let (kernel, values) = cache.prepare(selection).unwrap();
+            let result = formula_escape4(
+                kernel,
+                &values,
+                Context {
+                    maxiter: 12,
+                    ..Context::default()
+                },
+                &[[2.0, 0.0]; 4],
+                &flag,
+                "Dynamic",
+            )
+            .unwrap()
+            .unwrap();
+            assert_eq!(result, [expected; 4]);
+            assert_eq!(cache.compilations, compilations);
+        }
+        let reloaded = crate::formula::fixture_library()
+            .select("Dynamic", &Default::default(), &Default::default())
+            .unwrap();
+        cache.prepare(&reloaded).unwrap();
+        assert_eq!(cache.compilations, 3);
+    }
+
+    #[test]
+    fn formula_pixels_match_independent_legacy_orbits_including_equality_at_four() {
+        let library = crate::formula::Library::load(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("formulas")
+                .join("gf4d.frm"),
+        )
+        .unwrap();
+        let mut engine = RenderEngine::new(3, || {}).unwrap();
+        for (name, ship) in [("Mandelbrot", false), ("Burning Ship", true)] {
+            let selection = library
+                .select(name, &Default::default(), &Default::default())
+                .unwrap();
+            let spec = RenderSpec::new(67, 65, [-1.0, -0.5], 3.0, 40)
+                .unwrap()
+                .with_formula(selection.clone())
+                .unwrap();
+            let image = engine.render_complete(spec.clone()).unwrap();
+            for y in 0..65 {
+                for x in 0..67 {
+                    let c = [
+                        -1.0 + (f64::from(x) + 0.5 - 67.0 / 2.0) * 3.0 / 67.0,
+                        -0.5 - (f64::from(y) + 0.5 - 65.0 / 2.0) * 3.0 / 67.0,
+                    ];
+                    let (mut re, mut im) = (0.0f64, 0.0f64);
+                    let mut count = 0;
+                    for iteration in 0..40 {
+                        if ship {
+                            re = re.abs();
+                            im = im.abs();
+                        }
+                        (re, im) = (re * re - im * im + c[0], 2.0 * (re * im) + c[1]);
+                        let continues = re * re + im * im < 4.0;
+                        if !continues {
+                            count = iteration + 1;
+                            break;
+                        }
+                    }
+                    let shade = count as u8;
+                    let expected = if count == 0 {
+                        [0, 0, 0, 255]
+                    } else {
+                        [
+                            shade.wrapping_mul(9),
+                            shade.wrapping_mul(5),
+                            80u8.wrapping_add(shade.wrapping_mul(13)),
+                            255,
+                        ]
+                    };
+                    let start = ((y * 67 + x) * 4) as usize;
+                    assert_eq!(&image.pixels[start..start + 4], expected);
+                }
+            }
+            let boundary = engine
+                .render_complete(
+                    RenderSpec::new(1, 1, [2.0, 0.0], 0.1, 3)
+                        .unwrap()
+                        .with_formula(selection)
+                        .unwrap(),
+                )
+                .unwrap();
+            assert_eq!(boundary.pixels, [9, 5, 93, 255]);
+        }
+        engine.shutdown().unwrap();
+    }
+
+    #[test]
+    fn formula_changes_cancel_active_user_loops_and_shutdown_joins_workers() {
+        let library = crate::formula::fixture_library();
+        let spinning = library
+            .select("Spin", &Default::default(), &Default::default())
+            .unwrap();
+        let spin = spinning
+            .definition
+            .parameters()
+            .iter()
+            .find(|p| p.name == "@spin")
+            .unwrap()
+            .id;
+        let warp = spinning.definition.function_parameters()[0].id;
+        let spec = RenderSpec::new(512, 512, [0.0, 0.0], 1.0, 2)
+            .unwrap()
+            .with_formula(spinning.clone())
+            .unwrap();
+        let mut engine = RenderEngine::new(3, || {}).unwrap();
+        let session = engine.request(spec.clone()).unwrap();
+        let old_image = ready(&engine, &session);
+        wait_for_formula_workers(&engine);
+        let changed = spinning
+            .with_value(spin, Constant::Bool(false))
+            .unwrap()
+            .with_function(warp, "cos")
+            .unwrap();
+        let result = engine
+            .render_complete(spec.clone().with_formula(changed).unwrap())
+            .unwrap();
+        assert_eq!(old_image.accepted(), 0);
+        assert!(result
+            .pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|pixel| *pixel == [9, 5, 93, 255]));
+        let session = engine.request(spec).unwrap();
+        ready(&engine, &session);
+        wait_for_formula_workers(&engine);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let worker = thread::spawn(move || sender.send(engine.shutdown()).unwrap());
+        receiver
+            .recv_timeout(Duration::from_secs(5))
+            .expect("formula shutdown ignored cancellation")
+            .unwrap();
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn formula_runtime_errors_are_explicit_and_do_not_kill_the_pool() {
+        let library = crate::formula::fixture_library();
+        let mut engine = RenderEngine::new(2, || {}).unwrap();
+        for (entry, message) in [
+            ("BadInteger", "arithmetic error"),
+            ("BadCounter", "invalid escape counter"),
+        ] {
+            let selection = library
+                .select(entry, &Default::default(), &Default::default())
+                .unwrap();
+            let spec = RenderSpec::new(3, 1, [0.0, 0.0], 1.0, 2)
+                .unwrap()
+                .with_formula(selection)
+                .unwrap();
+            let error = engine
+                .render_complete(spec)
+                .err()
+                .expect("invalid formula rendered successfully");
+            assert!(error.to_string().contains(message), "{error}");
+            engine.poll_health().unwrap();
+        }
+        engine
+            .render_complete(RenderSpec::new(1, 1, [3.0, 0.0], 1.0, 2).unwrap())
+            .unwrap();
+        engine.shutdown().unwrap();
+    }
+
+    fn wait_for_formula_workers(engine: &RenderEngine) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if engine
+                .shared
+                .lock()
+                .unwrap()
+                .active
+                .as_ref()
+                .unwrap()
+                .next_tile
+                .load(Ordering::Relaxed)
+                >= engine.workers
+            {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "workers did not enter formula tiles"
+            );
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
 
     fn ready(engine: &RenderEngine, session: &RenderSession) -> CpuImage {
         match session
@@ -551,6 +937,7 @@ mod tests {
                 image
             }
             RenderMessage::Tile(_) => panic!("workers ran before image preparation"),
+            RenderMessage::Failed(error) => panic!("{error}"),
         }
     }
 

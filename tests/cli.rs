@@ -130,6 +130,106 @@ fn zoomed_burning_ship_matches_checked_in_png() {
 }
 
 #[test]
+fn file_selected_formulas_match_reference_pngs() {
+    for fixture in [
+        "formula_mandelbrot",
+        "formula_burning_ship",
+        "formula_functions",
+    ] {
+        assert_image_fixture(fixture);
+    }
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("formula_functions.png");
+    let (info, pixels) = read_png(&path);
+    let step = 3.0 / 19.0;
+    for y in 0..info.height {
+        for x in 0..info.width {
+            let re = 1.0 + (f64::from(x) + 0.5 - 19.0 / 2.0) * step + 0.1;
+            let im = -0.25 - (f64::from(y) + 0.5 - 11.0 / 2.0) * step - 0.2;
+            let cosine = [re.cos() * im.cosh(), -(re.sin() * im.sinh())];
+            let mut count = 0;
+            for n in 0..12 {
+                let z = [cosine[0] * 1.2 + f64::from(n), cosine[1] * 1.2];
+                let continues = n + 1 < 7 && z[0] * z[0] + z[1] * z[1] < 4.0;
+                if !continues {
+                    count = n + 1;
+                    break;
+                }
+            }
+            let shade = count as u8;
+            let expected = if count == 0 {
+                [0, 0, 0, 255]
+            } else {
+                [
+                    shade.wrapping_mul(9),
+                    shade.wrapping_mul(5),
+                    80u8.wrapping_add(shade.wrapping_mul(13)),
+                    255,
+                ]
+            };
+            let start = ((y * info.width + x) * 4) as usize;
+            assert_eq!(
+                &pixels[start..start + 4],
+                expected,
+                "independent cosine reference at ({x}, {y})"
+            );
+        }
+    }
+}
+
+#[test]
+fn formula_json_selection_and_runtime_failures_are_reported() {
+    let files = Files::new();
+    let library = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("formula_controls.frm");
+    let valid = serde_json::json!({"x":0,"y":0,"width":1,"xsize":3,"ysize":1,"iterations":2,
+        "formula":{"file":library,"entry":"Dynamic"}});
+    for (change, message) in [
+        (serde_json::json!({"entry":"missing"}), "entry"),
+        (
+            serde_json::json!({"file":"nonexistent-formula.frm"}),
+            "Cannot read formula",
+        ),
+        (
+            serde_json::json!({"parameters":{"scale":0}}),
+            "declared bounds",
+        ),
+        (
+            serde_json::json!({"functions":{"warp":"missing"}}),
+            "signature",
+        ),
+        (
+            serde_json::json!({"entry":"BadInteger"}),
+            "arithmetic error",
+        ),
+        (
+            serde_json::json!({"entry":"BadCounter"}),
+            "invalid escape counter",
+        ),
+    ] {
+        let mut invalid = valid.clone();
+        for (key, value) in change.as_object().unwrap() {
+            invalid["formula"][key] = value.clone();
+        }
+        fs::write(&files.params, serde_json::to_vec(&invalid).unwrap()).unwrap();
+        assert_failure(files.command().output().unwrap(), message);
+        assert!(!files.png.exists());
+    }
+    let mut both = valid.clone();
+    both["function"] = serde_json::json!("mandelbrot");
+    fs::write(&files.params, serde_json::to_vec(&both).unwrap()).unwrap();
+    assert_failure(files.command().output().unwrap(), "exactly one");
+    let mut neither = valid;
+    neither.as_object_mut().unwrap().remove("formula");
+    fs::write(&files.params, serde_json::to_vec(&neither).unwrap()).unwrap();
+    assert_failure(files.command().output().unwrap(), "exactly one");
+}
+
+#[test]
 fn executable_renders_both_functions_and_exits_with_a_complete_png() {
     let files = Files::new();
     for (function, expected) in [

@@ -82,6 +82,15 @@ independent scalar references and exercise control flow, coercions, math domains
 function specialization, parameter snapshots, counters/fate, and cancellation.
 This is not a claim of execution equivalence for every compiled corpus entry.
 
+Phase 5 connects scalar orbit kernels to the viewer/headless renderer. Tests in
+`tests/fixtures` include formula-selected Mandelbrot/Burning Ship and a
+parameterized cosine formula. Their PNGs retain `< 4` bailout and legacy
+counter-to-palette conversion (`numiter + 1`, inside/solid black), independently
+of the older builtin `> 4` goldens. Worker tests cover specialization reuse,
+numeric snapshots, live replacement of infinite user loops, and shutdown.
+These renderer tests do not expand the compiler's executable type/feature scope
+or establish native-C oracle equivalence.
+
 Production builtin signature data is generated independently of these fixtures:
 
 ```text

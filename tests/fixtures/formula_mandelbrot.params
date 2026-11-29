@@ -1,0 +1,14 @@
+{
+  "x": -0.5,
+  "y": 0.0,
+  "width": 3.5,
+  "xsize": 33,
+  "ysize": 21,
+  "iterations": 40,
+  "formula": {
+    "file": "..\\..\\formulas\\gf4d.frm",
+    "entry": "Mandelbrot",
+    "parameters": {"bailout": 4.0},
+    "functions": {"bailfunc": "cmag"}
+  }
+}

@@ -18,6 +18,7 @@ pub struct RenderSpec {
     span: f64,
     iterations: u32,
     fractal: Fractal,
+    formula: Option<crate::formula::Selection>,
 }
 
 /// Immutable pixel bounds of a nonempty tile with non-overflowing edges.
@@ -124,6 +125,7 @@ impl RenderSpec {
             span,
             iterations,
             fractal: Fractal::Mandelbrot,
+            formula: None,
         })
     }
 
@@ -142,7 +144,38 @@ impl RenderSpec {
 
     pub(crate) fn with_fractal(mut self, fractal: Fractal) -> Self {
         self.fractal = fractal;
+        self.formula = None;
         self
+    }
+
+    pub(crate) fn formula(&self) -> Option<&crate::formula::Selection> {
+        self.formula.as_ref()
+    }
+
+    pub(crate) fn with_formula(mut self, formula: crate::formula::Selection) -> io::Result<Self> {
+        i32::try_from(self.iterations).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Formula iteration limit exceeds signed 32-bit range",
+            )
+        })?;
+        if !(3.5 / self.span).is_finite() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Formula magnification exceeds finite range",
+            ));
+        }
+        self.formula = Some(formula);
+        Ok(self)
+    }
+
+    pub(crate) fn formula_context(&self) -> hyperfractal::compiler::scalar::Context {
+        hyperfractal::compiler::scalar::Context {
+            center: self.center,
+            magnification: 3.5 / self.span,
+            maxiter: i32::try_from(self.iterations).expect("validated formula iteration limit"),
+            ..Default::default()
+        }
     }
 
     pub fn height(&self) -> u32 {
@@ -185,7 +218,13 @@ impl RenderSpec {
             self.span * scale,
             self.iterations,
         )
-        .map(|spec| spec.with_fractal(self.fractal))
+        .and_then(|mut spec| {
+            spec.fractal = self.fractal;
+            match &self.formula {
+                Some(formula) => spec.with_formula(formula.clone()),
+                None => Ok(spec),
+            }
+        })
     }
 
     fn coordinate(&self, x: f64, y: f64) -> [f64; 2] {
@@ -196,12 +235,25 @@ impl RenderSpec {
         ]
     }
 
+    #[cfg(test)]
     pub(crate) fn compute_tile(
         &self,
         rect: TileRect,
         cancelled: &AtomicU32,
         escape4: impl Fn(&Points, u32, &AtomicU32) -> Counts,
     ) -> Option<Vec<u8>> {
+        self.compute_tile_checked(rect, cancelled, |points, limit, flag| {
+            Ok(escape4(points, limit, flag))
+        })
+        .expect("An infallible builtin evaluator cannot fail")
+    }
+
+    pub(crate) fn compute_tile_checked(
+        &self,
+        rect: TileRect,
+        cancelled: &AtomicU32,
+        escape4: impl Fn(&Points, u32, &AtomicU32) -> io::Result<Counts>,
+    ) -> io::Result<Option<Vec<u8>>> {
         assert!(
             rect.right() <= self.width && rect.bottom() <= self.height,
             "Tile rectangle exceeds image bounds"
@@ -209,7 +261,7 @@ impl RenderSpec {
         let mut pixels = Vec::with_capacity((rect.width * rect.height * 4) as usize);
         for y in rect.y..rect.bottom() {
             if cancelled.load(Ordering::Relaxed) != 0 {
-                return None;
+                return Ok(None);
             }
             for x in (rect.x..rect.right()).step_by(4) {
                 let length = (rect.right() - x).min(4) as usize;
@@ -220,7 +272,9 @@ impl RenderSpec {
                         f64::from(y) + 0.5,
                     )
                 });
-                let counts = escape4(&points, self.iterations, cancelled)?;
+                let Some(counts) = escape4(&points, self.iterations, cancelled)? else {
+                    return Ok(None);
+                };
                 for iterations in counts.into_iter().take(length) {
                     let color = if iterations == 0 {
                         [0, 0, 0, 255]
@@ -237,7 +291,7 @@ impl RenderSpec {
                 }
             }
         }
-        Some(pixels)
+        Ok(Some(pixels))
     }
 }
 

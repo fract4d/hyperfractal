@@ -1,0 +1,20 @@
+{
+  "x": 1.0,
+  "y": -0.25,
+  "width": 3.0,
+  "xsize": 19,
+  "ysize": 11,
+  "iterations": 12,
+  "formula": {
+    "file": "formula_controls.frm",
+    "entry": "Dynamic",
+    "parameters": {
+      "scale": 1.2,
+      "offset": [0.1, -0.2],
+      "limit": 7,
+      "enabled": true,
+      "mode": "Orbit"
+    },
+    "functions": {"warp": "cos"}
+  }
+}

@@ -1,4 +1,9 @@
-use std::{ffi::OsString, fs::File, io, path::PathBuf};
+use std::{
+    ffi::OsString,
+    fs::File,
+    io,
+    path::{Path, PathBuf},
+};
 
 use serde::Deserialize;
 
@@ -6,7 +11,8 @@ use crate::{escape::Fractal, fractal::RenderSpec};
 
 pub const USAGE: &str = "Usage: hyperfractal [FILE.params] [--render FILE.png] [--debug]\n\
     Without --render, open the interactive viewer. With --render, save a PNG and exit.\n\
-    --debug enables render-completion timing messages in the viewer.";
+    --debug enables render-completion timing messages in the viewer.\n\
+    FILE.params selects either a builtin function or a formula file/entry with bindings.";
 
 #[derive(Default, Debug)]
 pub struct Options {
@@ -68,12 +74,14 @@ impl Options {
                 format!("Invalid parameters in {}: {error}", path.display()),
             )
         })?;
-        parameters.into_spec().map_err(|error| {
-            io::Error::new(
-                error.kind(),
-                format!("Invalid parameters in {}: {error}", path.display()),
-            )
-        })
+        parameters
+            .into_spec_at(path.parent().unwrap_or_else(|| Path::new(".")))
+            .map_err(|error| {
+                io::Error::new(
+                    error.kind(),
+                    format!("Invalid parameters in {}: {error}", path.display()),
+                )
+            })
     }
 }
 
@@ -89,7 +97,10 @@ struct Parameters {
     width: f64,
     xsize: u32,
     ysize: u32,
-    function: Function,
+    #[serde(default)]
+    function: Option<Function>,
+    #[serde(default)]
+    formula: Option<crate::formula::Input>,
     #[serde(default = "default_iterations")]
     iterations: u32,
 }
@@ -107,19 +118,29 @@ fn default_iterations() -> u32 {
 }
 
 impl Parameters {
+    #[cfg(test)]
     fn into_spec(self) -> io::Result<RenderSpec> {
-        let fractal = match self.function {
-            Function::Mandelbrot => Fractal::Mandelbrot,
-            Function::BurningShip => Fractal::BurningShip,
-        };
-        RenderSpec::new(
+        self.into_spec_at(Path::new("."))
+    }
+    fn into_spec_at(self, base: &Path) -> io::Result<RenderSpec> {
+        let spec = RenderSpec::new(
             self.xsize,
             self.ysize,
             [self.x, self.y],
             self.width,
             self.iterations,
-        )
-        .map(|spec| spec.with_fractal(fractal))
+        )?;
+        match (self.function, self.formula) {
+            (Some(function), None) => Ok(spec.with_fractal(match function {
+                Function::Mandelbrot => Fractal::Mandelbrot,
+                Function::BurningShip => Fractal::BurningShip,
+            })),
+            (None, Some(formula)) => spec.with_formula(formula.load(base)?),
+            _ => Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Specify exactly one of function or formula",
+            )),
+        }
     }
 }
 

@@ -27,3 +27,4 @@ target
 
 # Python compiler-corpus tooling
 __pycache__/
+imgui.ini

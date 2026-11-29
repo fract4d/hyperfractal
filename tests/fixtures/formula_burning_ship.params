@@ -1,0 +1,12 @@
+{
+  "x": -1.0,
+  "y": -0.5,
+  "width": 3.0,
+  "xsize": 35,
+  "ysize": 23,
+  "iterations": 40,
+  "formula": {
+    "file": "..\\..\\formulas\\gf4d.frm",
+    "entry": "Burning Ship"
+  }
+}

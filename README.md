@@ -38,7 +38,8 @@ Example `foo.params`:
 view span, not a pixel count. `xsize` and `ysize` are image dimensions in pixels;
 the vertical span follows their aspect ratio. `function` is `mandelbrot` or
 `burning_ship` (the display names `Mandelbrot` and `Burning Ship` also work).
-All fields except `iterations` are required; it defaults to 1000.
+All view/dimension fields are required; `iterations` defaults to 1000.
+Specify exactly one of `function` or `formula` (see below).
 Unknown fields/functions are rejected. Dimensions must be 1 through 4096, view
 bounds finite, width positive, and iterations a positive integer.
 
@@ -68,7 +69,7 @@ takes the absolute values of both components of `z` before squaring on each
 iteration: `z = (abs(Re(z)) + i*abs(Im(z)))^2 + c`.
 Both escape when the squared magnitude exceeds four.
 Default parameters are set by `RenderSpec::mandelbrot()` in `src/fractal.rs`;
-additional configuration widgets, drag-to-pan, user-formula viewer integration, and GPU calculation are
+drag-to-pan and GPU calculation are
 not implemented yet. Requested dimensions must be between 1 and 4096 on each
 axis and fit the active GPU's texture limits.
 
@@ -80,7 +81,7 @@ axis and fit the active GPU's texture limits.
   across render requests. Compilation and executable-memory ownership stay on that
   worker thread; shutdown joins workers after their final calls. Compilation errors
   use the existing logged, on-screen render-failure path, without a Rust fallback.
-  Both fractals are compiled at worker startup, so switching does not recompile
+  Both builtin fractals are compiled at worker startup, so switching does not recompile
   kernels or add a formula-selection branch inside their iteration loops.
   Native Mandelbrot and Burning Ship have separate scalar and batch functions.
   Evaluators are selected once per render job and invoked indirectly for each
@@ -259,8 +260,8 @@ rather than trapping; floating NaN/Inf follows the formula's comparisons.
 
 Bundled formulas continue while magnitude squared is **less than four**.
 This deliberately differs from the existing viewer's **greater-than-four**
-escape rule and one-based count. Viewer/CLI integration and count conversion are
-phase 5; existing rendering kernels and PNG expectations remain unchanged.
+escape rule and one-based count. The formula rendering adapter described below
+performs count conversion; existing builtin kernels and PNG expectations remain unchanged.
 
 Run `cargo test --test formula_scalar` for execution, parameter snapshots,
 function specialization/ownership, math domains, and cancellation. For the
@@ -274,6 +275,70 @@ All 455 eligible default-bound orbit definitions compile and verify. The other
 78 entries have explicit outcomes: 36 unsupported executable definitions, 41
 outside the orbit ABI, and the known OrbitTrace semantic error. Corpus-wide
 compilation does not imply corpus-wide numerical execution equivalence.
+
+### Formula rendering and controls (phase 5)
+
+Both the viewer and `--render` accept an orbit formula instead of a builtin:
+
+```json
+{
+  "x": -0.5,
+  "y": 0.0,
+  "width": 3.5,
+  "xsize": 1024,
+  "ysize": 768,
+  "iterations": 1000,
+  "formula": {
+    "file": "formulas\\gf4d.frm",
+    "entry": "Mandelbrot",
+    "parameters": {"bailout": 4.0},
+    "functions": {"bailfunc": "cmag"}
+  }
+}
+```
+
+Formula paths are relative to the JSON file, not the working directory.
+Entry and binding names are case-insensitive; the `@` prefix is optional.
+Unspecified bindings retain source defaults. Bool/int/float parameters accept
+their corresponding JSON values, complex parameters accept `[real, imaginary]`,
+and enum parameters accept an index or a label. Bounds, types, enum labels,
+function signatures, unknown names, and unsupported execution are validated.
+Formula iteration limits must be positive and fit a signed 32-bit integer.
+Provide context-dependent defaults explicitly in JSON.
+
+Open **Formula controls**, enter a library path, and click **Load formula file**.
+Choose an entry or click **Use entry**. Schema-driven controls expose numeric,
+complex, bool, enum, and function values, with captions and hint/bounds tooltips.
+The **Fractal** menu can switch between builtins and the last selected formula.
+Invalid edits are logged and shown without replacing the current view.
+
+Libraries are parsed once per explicit load; analyzed entries are cached and
+shared immutably. Each worker owns its last specialized formula kernel.
+Numeric-only edits and zoom/restart create new immutable parameter snapshots
+without reparsing or regenerating code. Function edits cancel the old generation
+and compile replacement code on each worker from the existing definition.
+New library loads create new definitions and specializations.
+
+Formula batches initially use four scalar calls, retaining the optimized SIMD
+path for builtins. Context uses each pixel, the view center, magnification
+`3.5 / width`, zero `zwpixel`, and the scalar default tolerance `1e-9`.
+The fixed palette uses `numiter + 1` for non-solid points without the inside
+fate bit; inside/solid points are black. This honors final fate changes and the
+formula's actual bailout, rather than changing `< 4` into the builtin's `> 4`.
+Invalid escape counters and integer arithmetic errors are explicit render
+failures, not black pixels or fallback calculations. Coloring formulas,
+transforms, composition, resource/color execution, and generic SIMD remain
+outside this phase.
+
+`cargo test` includes formula image goldens for Mandelbrot, Burning Ship, and
+selected cosine parameters, independent numerical/pixel references, schema
+controls, kernel reuse, live function/value replacement, cancellation, and shutdown.
+For example:
+
+```text
+cargo run -- tests\fixtures\formula_functions.params --render formula.png
+cargo run -- tests\fixtures\formula_mandelbrot.params
+```
 
 Python is needed only for regeneration, not building or running the Rust compiler.
 Cranelift generation and user-formula CLI/viewer rendering remain later phases;

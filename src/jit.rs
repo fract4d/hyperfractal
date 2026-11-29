@@ -1,3 +1,5 @@
+//! Reference scalar Cranelift escape kernels for tests and benchmarks.
+
 use cranelift::{
     codegen::ir::{MemFlagsData, UserFuncName},
     prelude::*,

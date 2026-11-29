@@ -144,6 +144,10 @@ would make results dependent on thread scheduling.
 
 ## Development
 
+`src/cli.rs` handles command-line options and usage. `src/persistence.rs` owns
+the parameter-file schema, loading/saving, and shared atomic file writes.
+`src/main.rs` chooses startup loading; the GUI uses persistence directly.
+
 Run `cargo test` for parameter parsing, PNG output, both fractals' correctness,
 tile assembly, restart/cancellation, bounded updates, and shutdown tests.
 Run `cargo clippy --all-targets -- -D warnings`

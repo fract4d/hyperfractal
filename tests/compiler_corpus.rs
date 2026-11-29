@@ -1,3 +1,5 @@
+//! Validates compatibility corpus integrity, manifests, and legacy oracle fixtures.
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,

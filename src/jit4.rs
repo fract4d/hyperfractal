@@ -1,3 +1,5 @@
+//! Reference scalar and SIMD four-point Cranelift escape kernels.
+
 use cranelift::{
     codegen::ir::{BlockArg, MemFlagsData, UserFuncName},
     prelude::*,

@@ -1,3 +1,5 @@
+//! Benchmarks reference Rust and scalar/SIMD JIT four-point escape kernels.
+
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
 use std::{hint::black_box, sync::atomic::AtomicU32};
 

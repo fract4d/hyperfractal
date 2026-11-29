@@ -1,3 +1,5 @@
+//! End-to-end CLI argument handling, formula lookup, and PNG output tests.
+
 use std::{
     fs::{self, File},
     path::{Path, PathBuf},

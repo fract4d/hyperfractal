@@ -1,18 +1,23 @@
+//! Application entry point for interactive viewing and headless PNG rendering.
+
 mod app;
 mod cli;
-#[allow(dead_code)]
-mod escape;
 mod formula;
 mod fractal;
-#[allow(dead_code)]
-mod jit;
-#[allow(dead_code)]
-mod jit4;
+mod persistence;
 mod render;
+
+#[cfg(test)]
+mod escape;
+#[cfg(test)]
+mod jit;
+#[cfg(test)]
+mod jit4;
 
 use std::{
     fs::File,
     io::{self, BufWriter},
+    path::Path,
     process::ExitCode,
     thread,
 };
@@ -38,7 +43,15 @@ fn execute() -> Result<(), Box<dyn std::error::Error>> {
         println!("{}", cli::USAGE);
         return Ok(());
     }
-    let spec = options.load_spec()?;
+    let search_path = options.search_path();
+    let spec = match &options.params {
+        Some(path) => persistence::load_params(path, &search_path)?,
+        None => fractal::RenderSpec::default_view(
+            search_path
+                .load(Path::new("gf4d.frm"), Path::new("."))?
+                .select("Mandelbrot", &Default::default(), &Default::default())?,
+        )?,
+    };
     if let Some(path) = options.render {
         let workers = thread::available_parallelism()?
             .get()
@@ -70,7 +83,6 @@ fn execute() -> Result<(), Box<dyn std::error::Error>> {
         ..Default::default()
     };
 
-    let search_path = options.search_path();
     run(
         config,
         FractalApp::new(spec, options.debug).with_params_file(options.params, search_path),

@@ -1,3 +1,5 @@
+//! Tests semantic analysis, parameter schemas, and bindings against legacy fixtures.
+
 use std::{collections::BTreeMap, fs, path::PathBuf};
 
 use hyperfractal::compiler::{analyze, builtins, parse, syntax::SectionName, typed::*, Limits};

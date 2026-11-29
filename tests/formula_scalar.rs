@@ -1,3 +1,5 @@
+//! Tests scalar JIT orbit results, runtime errors, and cancellation.
+
 use hyperfractal::compiler::{
     analyze, parse,
     scalar::{Context, Kernel, OrbitResult, Status, FATE_INSIDE},

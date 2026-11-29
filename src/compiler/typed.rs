@@ -1,3 +1,5 @@
+//! Typed formula definitions, expressions, and GUI parameter schemas.
+
 use super::{
     source::{Diagnostic, Location, Span},
     syntax,

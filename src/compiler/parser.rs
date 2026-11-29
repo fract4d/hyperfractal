@@ -1,3 +1,5 @@
+//! Parses formula libraries with LALRPOP and reports recoverable syntax errors.
+
 use lalrpop_util::{lalrpop_mod, ErrorRecovery, ParseError};
 use regex::Regex;
 use std::sync::OnceLock;

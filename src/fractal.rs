@@ -1,3 +1,5 @@
+//! Validated render settings, view geometry, and formula-based tile computation.
+
 use std::{
     io,
     sync::atomic::{AtomicU32, Ordering},

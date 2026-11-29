@@ -1,3 +1,5 @@
+//! Interactive viewer UI, image navigation, and render lifecycle.
+
 use std::{
     io::{self, BufWriter},
     path::{Path, PathBuf},
@@ -274,22 +276,26 @@ impl FractalApp {
             });
         }
         let result = match action {
-            FileAction::Open => crate::cli::load_params(&path, &self.search_path).map(|spec| {
-                self.queue_spec(Ok(spec));
-                self.params_path = Some(path.clone());
-                true
-            }),
+            FileAction::Open => {
+                crate::persistence::load_params(&path, &self.search_path).map(|spec| {
+                    self.queue_spec(Ok(spec));
+                    self.params_path = Some(path.clone());
+                    true
+                })
+            }
             FileAction::Save | FileAction::SaveAs => {
                 let spec = self.pending_spec.as_ref().unwrap_or(&self.spec);
-                crate::cli::save_params(&path, spec).map(|_| {
+                crate::persistence::save_params(&path, spec).map(|_| {
                     self.params_path = Some(path.clone());
                     false
                 })
             }
             FileAction::SaveImage => {
                 let image = self.image.as_ref().expect("completed image");
-                crate::cli::write_file(&path, |file| image.write_png(BufWriter::new(file)))
-                    .map(|_| false)
+                crate::persistence::write_atomic(&path, |file| {
+                    image.write_png(BufWriter::new(file))
+                })
+                .map(|_| false)
             }
             FileAction::Exit => unreachable!("exit handled above"),
         };
@@ -1144,8 +1150,8 @@ mod tests {
     #[test]
     fn file_menu_open_save_and_save_as_track_successful_paths_and_preserve_cancelled_or_failed_actions(
     ) {
-        let first = crate::cli::TestFile::new("params");
-        let second = crate::cli::TestFile::new("params");
+        let first = crate::persistence::TestFile::new("params");
+        let second = crate::persistence::TestFile::new("params");
         let mut app = FractalApp::new(test_spec(19, 11, [1.25, -0.5], 0.75, 77).unwrap(), false);
         assert!(
             !app.handle_file_action(FileAction::Save, |action, current| {
@@ -1161,7 +1167,7 @@ mod tests {
             "Save should reuse the current path"
         )));
         assert_eq!(
-            crate::cli::load_params(&first.0, &app.search_path)
+            crate::persistence::load_params(&first.0, &app.search_path)
                 .unwrap()
                 .center(),
             expected
@@ -1194,7 +1200,7 @@ mod tests {
 
     #[test]
     fn save_image_exports_only_complete_current_pixels_and_exit_does_not_open_a_dialog() {
-        let file = crate::cli::TestFile::new("png");
+        let file = crate::persistence::TestFile::new("png");
         let spec = test_spec(3, 1, [3.0, 0.0], 0.1, 2).unwrap();
         let mut app = FractalApp::new(spec.clone(), false);
         assert!(!app.can_save_image());

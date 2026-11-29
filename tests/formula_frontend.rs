@@ -1,3 +1,5 @@
+//! Tests formula preprocessing, lexing, and parsing against legacy syntax fixtures.
+
 use std::{collections::BTreeMap, fs, path::PathBuf};
 
 use hyperfractal::compiler::{

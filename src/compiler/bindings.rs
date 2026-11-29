@@ -1,3 +1,5 @@
+//! Validates parameter values and function choices against analyzed formula definitions.
+
 use std::fmt;
 
 use super::{

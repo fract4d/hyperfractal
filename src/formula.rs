@@ -1,3 +1,5 @@
+//! Formula-file lookup, analyzed-library caching, and parameter/function selections.
+
 use std::{
     collections::{BTreeMap, HashMap},
     fs, io,

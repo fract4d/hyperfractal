@@ -1,3 +1,5 @@
+//! Formula preprocessing, source-location mapping, diagnostics, and resource limits.
+
 use std::{borrow::Cow, collections::HashSet, fmt, sync::OnceLock};
 
 use base64::{

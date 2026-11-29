@@ -1,3 +1,5 @@
+//! Resolves builtin overloads, aliases, variables, and supported lowering operations.
+
 use super::typed::{BuiltinId, Constant, Signature, Type};
 
 mod data {

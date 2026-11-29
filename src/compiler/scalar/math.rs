@@ -1,3 +1,5 @@
+//! Host math helpers registered for scalar JIT kernels.
+
 use crate::compiler::builtins::Math;
 use cranelift_jit::JITBuilder;
 

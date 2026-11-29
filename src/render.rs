@@ -1,3 +1,5 @@
+//! Cancellable tiled rendering, worker coordination, and CPU image/PNG output.
+
 use std::{
     io::{self, Write},
     sync::{

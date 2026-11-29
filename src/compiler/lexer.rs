@@ -1,3 +1,5 @@
+//! Tokenizes preprocessed formula text while preserving source spans.
+
 use std::sync::OnceLock;
 
 use regex::Regex;

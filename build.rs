@@ -1,3 +1,5 @@
+//! Generates the formula parser from the LALRPOP grammar at build time.
+
 fn main() {
     let grammar = std::path::Path::new("src")
         .join("compiler")

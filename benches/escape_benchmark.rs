@@ -1,3 +1,5 @@
+//! Benchmarks direct, indirect, and scalar JIT escape calls.
+
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
 use std::{hint::black_box, sync::atomic::AtomicU32};
 

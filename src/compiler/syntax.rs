@@ -1,3 +1,5 @@
+//! Parsed formula syntax trees and source-level language constructs.
+
 use super::source::Span;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

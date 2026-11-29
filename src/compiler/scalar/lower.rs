@@ -1,3 +1,5 @@
+//! Lowers typed formula code into cancellable scalar Cranelift kernels.
+
 use std::collections::HashMap;
 
 use cranelift::{

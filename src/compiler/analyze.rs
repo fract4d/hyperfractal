@@ -1,3 +1,5 @@
+//! Resolves names and types and derives GUI schemas from parsed formulas.
+
 use std::collections::{HashMap, HashSet};
 
 use super::{

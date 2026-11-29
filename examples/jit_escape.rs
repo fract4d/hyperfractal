@@ -1,3 +1,5 @@
+//! Demonstrates scalar JIT escape compilation and checks results against Rust kernels.
+
 use std::sync::atomic::{AtomicU32, Ordering};
 
 #[path = "..\\src\\escape.rs"]

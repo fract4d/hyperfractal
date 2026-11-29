@@ -1,3 +1,5 @@
+//! Reference Mandelbrot and Burning Ship escape kernels for tests and benchmarks.
+
 use std::sync::atomic::{AtomicU32, Ordering};
 
 pub(crate) type Points = [[f64; 2]; 4];

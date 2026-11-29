@@ -70,6 +70,8 @@ struct ImageInteraction {
 }
 
 // Handles image gestures and draws the active selection without changing the current view.
+// Left click sets the center and zooms in 2x. Right click sets the enter and zooms out 2x.
+// Left click and drag creates an aspect-locked selection.
 impl ImageInteraction {
     fn update(&mut self, ui: &Ui) -> Option<([f64; 2], f64)> {
         if !ui.is_mouse_pos_valid() || ui.is_key_pressed_with_repeat(Key::Escape, false) {

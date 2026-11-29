@@ -1,13 +1,12 @@
 mod app;
 mod cli;
-#[cfg(test)]
+#[allow(dead_code)]
 mod escape;
 mod formula;
 mod fractal;
-// Historical hard-coded kernels remain as reference tests and standalone benchmarks.
-#[cfg(test)]
+#[allow(dead_code)]
 mod jit;
-#[cfg(test)]
+#[allow(dead_code)]
 mod jit4;
 mod render;
 

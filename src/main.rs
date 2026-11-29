@@ -71,6 +71,10 @@ fn execute() -> Result<(), Box<dyn std::error::Error>> {
         ..Default::default()
     };
 
-    run(config, FractalApp::new(spec, options.debug))?;
+    let search_path = options.search_path();
+    run(
+        config,
+        FractalApp::new(spec, options.debug).with_params_file(options.params, search_path),
+    )?;
     Ok(())
 }

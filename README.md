@@ -49,6 +49,25 @@ Unknown fields/functions are rejected. Dimensions must be 1 through 4096, view
 bounds finite, width positive, and iterations a positive signed 32-bit integer.
 
 Completed tiles appear while background workers calculate the remaining image.
+The top **File** menu provides:
+
+- **Open...**: load a `.params` file, including its view and formula bindings.
+- **Save**: write the current settings to the open parameter file, or prompt for
+  a filename if there is none.
+- **Save As...**: save to another `.params` file and make it the current file.
+- **Save Image...**: export the completed current image as a PNG; enabled once
+  rendering finishes.
+- **Exit**: close the viewer and cancel/join its workers.
+
+File selection uses native dialogs. Cancelling does not change the current file
+or view; file errors are logged and shown in the sidebar. Parameter saves include
+the view, parameter overrides, and function overrides; unmodified bindings retain
+their source defaults. Formula
+references are saved as absolute paths so Save As preserves the selected library
+regardless of the destination directory or search order. Saves replace files only
+after writing succeeds. Opening a parameter file preserves its explicit settings
+rather than resetting them to formula defaults.
+
 Press **R** to cancel the current calculation and restart it. The window remains
 interactive during rendering; resizing scales the image without recalculating it.
 Use the **Fractal** drop-down to choose **Mandelbrot** or **Burning Ship**. Switching

@@ -12,7 +12,7 @@ use hyperfractal::compiler::{
     typed::{Constant, Definition, FormulaKind, FunctionParameterId, Parameter, ParameterId, Type},
     Limits, ParseOutput,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 #[derive(Debug)]
@@ -75,7 +75,7 @@ impl SearchPath {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Input {
     pub file: PathBuf,
@@ -237,6 +237,55 @@ pub struct Selection {
 }
 
 impl Selection {
+    pub fn input(&self) -> io::Result<Input> {
+        self.bindings()?
+            .check_core_support()
+            .map_err(io::Error::other)?;
+        let file = fs::canonicalize(&self.library.path).map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!(
+                    "Cannot locate formula {}: {error}",
+                    self.library.path.display()
+                ),
+            )
+        })?;
+        let mut parameters = BTreeMap::new();
+        let number = |value| {
+            serde_json::Number::from_f64(value)
+                .map(Value::Number)
+                .ok_or_else(|| invalid("Cannot save a non-finite formula parameter"))
+        };
+        for (id, value) in &self.values {
+            let parameter = &self.definition.parameters()[id.0];
+            let value = match value {
+                Constant::Bool(value) => Value::Bool(*value),
+                Constant::Int(value) => Value::from(*value),
+                Constant::Float(value) => number(*value)?,
+                Constant::Complex(value) => {
+                    Value::Array(vec![number(value[0])?, number(value[1])?])
+                }
+                _ => return Err(invalid(format!("Cannot save parameter {}", parameter.name))),
+            };
+            parameters.insert(parameter.name.clone(), value);
+        }
+        Ok(Input {
+            file,
+            entry: self.definition.name().to_owned(),
+            parameters,
+            functions: self
+                .choices
+                .iter()
+                .map(|(id, name)| {
+                    (
+                        self.definition.function_parameters()[id.0].name.clone(),
+                        name.clone(),
+                    )
+                })
+                .collect(),
+        })
+    }
+
     pub fn bindings(&self) -> io::Result<Bindings<'_>> {
         let mut values: Vec<_> = self
             .values

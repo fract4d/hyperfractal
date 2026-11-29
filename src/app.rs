@@ -1,5 +1,5 @@
 use std::{
-    io,
+    io::{self, BufWriter},
     path::{Path, PathBuf},
     sync::Arc,
     thread,
@@ -21,6 +21,15 @@ use hyperfractal::compiler::typed::{Constant, GuiItem};
 const UPDATE_BYTES: usize = 1024 * 1024;
 const UPDATE_TIME: Duration = Duration::from_millis(2);
 const TILE_BYTES: usize = (TILE_SIDE * TILE_SIDE * 4) as usize;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FileAction {
+    Open,
+    Save,
+    SaveAs,
+    SaveImage,
+    Exit,
+}
 
 /// Tracks time and pixel bytes spent updating the image in one GUI frame.
 struct UpdateBudget {
@@ -118,6 +127,12 @@ impl ImageInteraction {
 pub struct FractalApp {
     spec: RenderSpec,
     file_dialog: rfd::FileDialog,
+    params_dialog: rfd::FileDialog,
+    image_dialog: rfd::FileDialog,
+    params_path: Option<PathBuf>,
+    search_path: crate::formula::SearchPath,
+    file_error: Option<io::Error>,
+    exit_requested: bool,
     formula_library: Option<Arc<crate::formula::Library>>,
     last_formula: Option<crate::formula::Selection>,
     #[cfg(test)]
@@ -153,6 +168,12 @@ impl FractalApp {
                 .set_title("Choose an orbit formula library")
                 .add_filter("Formula libraries", &["frm", "ufm"])
                 .add_filter("All files", &["*"]),
+            params_dialog: rfd::FileDialog::new().add_filter("Parameters", &["params"]),
+            image_dialog: rfd::FileDialog::new().add_filter("PNG images", &["png"]),
+            params_path: None,
+            search_path: crate::formula::SearchPath::default(),
+            file_error: None,
+            exit_requested: false,
             formula_library,
             last_formula,
             #[cfg(test)]
@@ -174,6 +195,112 @@ impl FractalApp {
             update_ms: 0.0,
             update_bytes: 0,
             max_update_ms: 0.0,
+        }
+    }
+
+    pub fn with_params_file(
+        mut self,
+        path: Option<PathBuf>,
+        search_path: crate::formula::SearchPath,
+    ) -> Self {
+        self.params_path = path;
+        self.search_path = search_path;
+        self
+    }
+
+    fn can_save_image(&self) -> bool {
+        self.pending_spec.is_none()
+            && self.error.is_none()
+            && self
+                .image
+                .as_ref()
+                .is_some_and(|image| image.accepted() == image.spec.tile_count())
+    }
+
+    fn file_menu(&self, ui: &Ui) -> Option<FileAction> {
+        let mut action = None;
+        ui.menu_bar(|| {
+            ui.menu("File", || {
+                for (label, choice) in [
+                    ("Open...", FileAction::Open),
+                    ("Save", FileAction::Save),
+                    ("Save As...", FileAction::SaveAs),
+                    ("Save Image...", FileAction::SaveImage),
+                    ("Exit", FileAction::Exit),
+                ] {
+                    if ui.menu_item_enabled_selected_no_shortcut(
+                        label,
+                        false,
+                        choice != FileAction::SaveImage || self.can_save_image(),
+                    ) {
+                        action = Some(choice);
+                    }
+                }
+            });
+        });
+        action
+    }
+
+    fn handle_file_action(
+        &mut self,
+        action: FileAction,
+        choose_path: impl FnOnce(FileAction, Option<&Path>) -> Option<PathBuf>,
+    ) -> bool {
+        if action == FileAction::Exit {
+            self.exit_requested = true;
+            return false;
+        }
+        if action == FileAction::SaveImage && !self.can_save_image() {
+            let error = io::Error::other("Cannot save an incomplete render");
+            eprintln!("File operation failed: {error}");
+            self.file_error = Some(error);
+            return false;
+        }
+        let path = if action == FileAction::Save && self.params_path.is_some() {
+            self.params_path.clone()
+        } else {
+            choose_path(action, self.params_path.as_deref())
+        };
+        let Some(mut path) = path else {
+            return false;
+        };
+        if action != FileAction::Open && path.extension().is_none() {
+            path.set_extension(if action == FileAction::SaveImage {
+                "png"
+            } else {
+                "params"
+            });
+        }
+        let result = match action {
+            FileAction::Open => crate::cli::load_params(&path, &self.search_path).map(|spec| {
+                self.queue_spec(Ok(spec));
+                self.params_path = Some(path.clone());
+                true
+            }),
+            FileAction::Save | FileAction::SaveAs => {
+                let spec = self.pending_spec.as_ref().unwrap_or(&self.spec);
+                crate::cli::save_params(&path, spec).map(|_| {
+                    self.params_path = Some(path.clone());
+                    false
+                })
+            }
+            FileAction::SaveImage => {
+                let image = self.image.as_ref().expect("completed image");
+                crate::cli::write_file(&path, |file| image.write_png(BufWriter::new(file)))
+                    .map(|_| false)
+            }
+            FileAction::Exit => unreachable!("exit handled above"),
+        };
+        match result {
+            Ok(changed) => {
+                self.file_error = None;
+                changed
+            }
+            Err(error) => {
+                eprintln!("File operation failed: {error}");
+                self.file_error = Some(error);
+                false
+            }
         }
     }
 
@@ -468,6 +595,10 @@ impl FractalApp {
         ui.child_window("Formula sidebar")
             .size([panel_width, 0.0])
             .build(ui, || {
+                if let Some(error) = &self.file_error {
+                    ui.text_colored([1.0, 0.3, 0.3, 1.0], "File operation failed");
+                    ui.text_wrapped(error.to_string());
+                }
                 if let Some(error) = &self.error {
                     ui.text_colored([1.0, 0.3, 0.3, 1.0], "Render failed");
                     ui.text_wrapped(error.to_string());
@@ -475,6 +606,10 @@ impl FractalApp {
                     changed = self.formula_controls(ui, pick_file);
                     changed |= self.reset_on_home(ui);
                     ui.separator();
+                    ui.text_wrapped(self.params_path.as_ref().map_or_else(
+                        || "Unsaved parameters".to_owned(),
+                        |path| format!("Parameters: {}", path.display()),
+                    ));
                     let accepted = self.image.as_ref().map_or(0, CpuImage::accepted);
                     let total = self.spec.tile_count();
                     let status = if self.restoring.is_some() { "Restoring GPU image" }
@@ -745,6 +880,29 @@ impl FractalApp {
         }
         Ok(())
     }
+
+    fn start_engine(
+        &mut self,
+        wake: AppWakeHandle,
+        stage: ApplicationStage,
+    ) -> Result<(), RunError> {
+        if let Some(mut engine) = self.engine.take() {
+            engine
+                .shutdown()
+                .map_err(|error| RunError::application(stage, error))?;
+        }
+        let worker_wake = wake.clone();
+        self.engine = Some(
+            RenderEngine::new(self.workers, move || {
+                if let Err(error) = worker_wake.request_redraw() {
+                    eprintln!("Background redraw stopped: {error}");
+                }
+            })
+            .map_err(|error| RunError::application(stage, error))?,
+        );
+        self.wake = Some(wake);
+        Ok(())
+    }
 }
 
 // Connects background rendering to dear-app's GUI, GPU recovery, and shutdown lifecycle.
@@ -756,27 +914,23 @@ impl Application for FractalApp {
     ) -> Result<(), RunError> {
         self.validate_gpu(gpu.gpu(), ApplicationStage::Initialized)?;
         self.file_dialog = self.file_dialog.clone().set_parent(context.window());
+        self.params_dialog = self.params_dialog.clone().set_parent(context.window());
+        self.image_dialog = self.image_dialog.clone().set_parent(context.window());
         self.workers = thread::available_parallelism()
             .map_err(|error| RunError::application(ApplicationStage::Initialized, error))?
             .get()
             .saturating_sub(1)
             .max(1);
-        let wake = context.wake_handle();
-        let worker_wake = wake.clone();
-        self.engine = Some(
-            RenderEngine::new(self.workers, move || {
-                if let Err(error) = worker_wake.request_redraw() {
-                    eprintln!("Background redraw stopped: {error}");
-                }
-            })
-            .map_err(|error| RunError::application(ApplicationStage::Initialized, error))?,
-        );
-        self.wake = Some(wake);
+        self.start_engine(context.wake_handle(), ApplicationStage::Initialized)?;
         self.request_render(gpu.gpu(), ApplicationStage::Initialized)
     }
 
     fn frame(&mut self, context: &mut FrameContext<'_>) -> Result<(), RunError> {
         let ui = context.ui();
+        if self.error.is_some() && self.pending_spec.is_some() {
+            self.start_engine(context.wake_handle(), ApplicationStage::Frame)?;
+            self.error = None;
+        }
         if self.error.is_none() {
             if let Some(engine) = &mut self.engine {
                 if let Err(error) = engine.poll_health() {
@@ -811,6 +965,7 @@ impl Application for FractalApp {
         let file_dialog = self.file_dialog.clone();
         let mut navigation = None;
         let mut fractal_changed = false;
+        let mut file_action = None;
         ui.window("Fractal")
             .position([0.0, 0.0], Condition::Always)
             .size(display, Condition::Always)
@@ -821,9 +976,47 @@ impl Application for FractalApp {
                     | WindowFlags::NO_COLLAPSE
                     | WindowFlags::NO_SAVED_SETTINGS
                     | WindowFlags::NO_SCROLLBAR
-                    | WindowFlags::NO_SCROLL_WITH_MOUSE,
+                    | WindowFlags::NO_SCROLL_WITH_MOUSE
+                    | WindowFlags::MENU_BAR,
             )
             .build(|| {
+                file_action = self.file_menu(ui);
+                if let Some(action) = file_action {
+                    let params_dialog = self.params_dialog.clone();
+                    let image_dialog = self.image_dialog.clone();
+                    fractal_changed = self.handle_file_action(action, |action, current| {
+                        let mut dialog = if action == FileAction::SaveImage {
+                            image_dialog
+                        } else {
+                            params_dialog
+                        };
+                        if let Some(directory) =
+                            current.and_then(Path::parent).filter(|path| path.is_dir())
+                        {
+                            dialog = dialog.set_directory(directory);
+                        }
+                        if action == FileAction::Open {
+                            dialog.set_title("Open parameters").pick_file()
+                        } else {
+                            let name = current
+                                .and_then(Path::file_name)
+                                .map(|name| name.to_string_lossy().into_owned());
+                            dialog
+                                .set_title(if action == FileAction::SaveImage {
+                                    "Save image"
+                                } else {
+                                    "Save parameters"
+                                })
+                                .set_file_name(if action == FileAction::SaveImage {
+                                    "fractal.png"
+                                } else {
+                                    name.as_deref().unwrap_or("untitled.params")
+                                })
+                                .save_file()
+                        }
+                    });
+                }
+                let menu_changed = fractal_changed;
                 (navigation, fractal_changed) = self.draw_panels(
                     ui,
                     |size| {
@@ -841,6 +1034,10 @@ impl Application for FractalApp {
                         dialog.pick_file()
                     },
                 );
+                fractal_changed |= menu_changed;
+                if menu_changed {
+                    navigation = None;
+                }
             });
         if let Some((position, scale)) = navigation {
             match self.spec.zoom_at(position, scale) {
@@ -854,7 +1051,11 @@ impl Application for FractalApp {
                 }
             }
         }
-        if fractal_changed || navigation.is_some() {
+        if self.exit_requested {
+            context.request_exit();
+            return Ok(());
+        }
+        if fractal_changed || navigation.is_some() || file_action.is_some() {
             context
                 .wake_handle()
                 .request_redraw()
@@ -939,6 +1140,85 @@ mod tests {
     static IMGUI_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     #[test]
+    fn file_menu_open_save_and_save_as_track_successful_paths_and_preserve_cancelled_or_failed_actions(
+    ) {
+        let first = crate::cli::TestFile::new("params");
+        let second = crate::cli::TestFile::new("params");
+        let mut app = FractalApp::new(test_spec(19, 11, [1.25, -0.5], 0.75, 77).unwrap(), false);
+        assert!(
+            !app.handle_file_action(FileAction::Save, |action, current| {
+                assert_eq!(action, FileAction::Save);
+                assert!(current.is_none());
+                Some(first.0.clone())
+            })
+        );
+        assert_eq!(app.params_path.as_ref(), Some(&first.0));
+        app.pending_spec = Some(app.spec.zoom_at([0.75, 0.25], 0.5).unwrap());
+        let expected = app.pending_spec.as_ref().unwrap().center();
+        assert!(!app.handle_file_action(FileAction::Save, |_, _| panic!(
+            "Save should reuse the current path"
+        )));
+        assert_eq!(
+            crate::cli::load_params(&first.0, &app.search_path)
+                .unwrap()
+                .center(),
+            expected
+        );
+        assert!(!app.handle_file_action(FileAction::SaveAs, |_, _| Some(second.0.clone())));
+        assert_eq!(app.params_path.as_ref(), Some(&second.0));
+        for action in [FileAction::Open, FileAction::SaveAs] {
+            assert!(!app.handle_file_action(action, |_, _| None));
+            assert_eq!(app.params_path.as_ref(), Some(&second.0));
+        }
+        assert!(!app.handle_file_action(FileAction::Open, |_, _| Some(
+            first.0.join("missing.params")
+        )));
+        assert!(app.file_error.is_some());
+        assert_eq!(app.params_path.as_ref(), Some(&second.0));
+        assert!(!app.handle_file_action(FileAction::SaveAs, |_, _| Some(
+            first.0.join("unwritable.params")
+        )));
+        assert!(app.file_error.is_some());
+        assert_eq!(app.params_path.as_ref(), Some(&second.0));
+        assert!(app.handle_file_action(FileAction::Open, |_, _| Some(first.0.clone())));
+        assert!(app.file_error.is_none());
+        assert_eq!(app.params_path.as_ref(), Some(&first.0));
+        let loaded = app.pending_spec.as_ref().unwrap();
+        assert_eq!(
+            (loaded.center(), loaded.span(), loaded.iterations()),
+            (expected, 0.375, 77)
+        );
+    }
+
+    #[test]
+    fn save_image_exports_only_complete_current_pixels_and_exit_does_not_open_a_dialog() {
+        let file = crate::cli::TestFile::new("png");
+        let spec = test_spec(3, 1, [3.0, 0.0], 0.1, 2).unwrap();
+        let mut app = FractalApp::new(spec.clone(), false);
+        assert!(!app.can_save_image());
+        assert!(
+            !app.handle_file_action(FileAction::SaveImage, |_, _| panic!(
+                "incomplete images must not prompt"
+            ))
+        );
+        assert!(!file.0.exists());
+        let mut engine = RenderEngine::new(1, || {}).unwrap();
+        let image = engine.render_complete(spec).unwrap();
+        engine.shutdown().unwrap();
+        let mut expected = Vec::new();
+        image.write_png(&mut expected).unwrap();
+        app.image = Some(image);
+        assert!(app.can_save_image());
+        assert!(!app.handle_file_action(FileAction::SaveImage, |_, _| Some(file.0.clone())));
+        assert!(app.file_error.is_none());
+        assert_eq!(std::fs::read(&file.0).unwrap(), expected);
+        app.pending_spec = Some(app.spec.zoom_at([0.5, 0.5], 0.5).unwrap());
+        assert!(!app.can_save_image());
+        app.handle_file_action(FileAction::Exit, |_, _| panic!("Exit must not prompt"));
+        assert!(app.exit_requested);
+    }
+
+    #[test]
     fn startup_controls_are_visible_and_stacked_to_the_right_of_the_image() {
         let _guard = IMGUI_TEST_LOCK.lock().unwrap();
         for name in ["Mandelbrot", "Burning Ship"] {
@@ -963,8 +1243,14 @@ mod tests {
                     ui.window("Layout test")
                         .position([0.0, 0.0], Condition::Always)
                         .size(display, Condition::Always)
-                        .flags(WindowFlags::NO_TITLE_BAR | WindowFlags::NO_RESIZE)
+                        .flags(
+                            WindowFlags::NO_TITLE_BAR
+                                | WindowFlags::NO_RESIZE
+                                | WindowFlags::MENU_BAR,
+                        )
                         .build(|| {
+                            assert!(app.file_menu(ui).is_none());
+                            let menu_bottom = ui.item_rect_max()[1];
                             let mut image = ([0.0; 2], [0.0; 2]);
                             let (navigation, changed) = app.draw_panels(
                                 ui,
@@ -977,6 +1263,7 @@ mod tests {
                             let sidebar = (ui.item_rect_min(), ui.item_rect_max());
                             assert!(navigation.is_none() && !changed);
                             assert!(image.1[0] > image.0[0] && image.1[1] > image.0[1]);
+                            assert!(image.0[1] > menu_bottom, "image must be below the menu bar");
                             assert!(
                                 sidebar.0[0] > image.1[0],
                                 "sidebar must be to the right, not above/below"

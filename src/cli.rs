@@ -1,11 +1,12 @@
 use std::{
     ffi::OsString,
-    fs::File,
-    io,
+    fs::{self, File, OpenOptions},
+    io::{self, Write},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
 };
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::fractal::RenderSpec;
 
@@ -71,11 +72,7 @@ impl Options {
     }
 
     pub fn load_spec(&self) -> io::Result<RenderSpec> {
-        let search_path = if self.formula_paths.is_empty() {
-            crate::formula::SearchPath::default()
-        } else {
-            crate::formula::SearchPath::new(self.formula_paths.clone())
-        };
+        let search_path = self.search_path();
         let Some(path) = &self.params else {
             return RenderSpec::default_view(
                 search_path
@@ -83,37 +80,96 @@ impl Options {
                     .select("Mandelbrot", &Default::default(), &Default::default())?,
             );
         };
-        let file = File::open(path).map_err(|error| {
+        load_params(path, &search_path)
+    }
+
+    pub fn search_path(&self) -> crate::formula::SearchPath {
+        if self.formula_paths.is_empty() {
+            crate::formula::SearchPath::default()
+        } else {
+            crate::formula::SearchPath::new(self.formula_paths.clone())
+        }
+    }
+}
+
+pub fn load_params(
+    path: &Path,
+    search_path: &crate::formula::SearchPath,
+) -> io::Result<RenderSpec> {
+    let file = File::open(path).map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!("Cannot read {}: {error}", path.display()),
+        )
+    })?;
+    let parameters: Parameters = serde_json::from_reader(file).map_err(|error| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("Invalid parameters in {}: {error}", path.display()),
+        )
+    })?;
+    parameters
+        .into_spec_at(path.parent().unwrap_or_else(|| Path::new(".")), search_path)
+        .map_err(|error| {
             io::Error::new(
                 error.kind(),
-                format!("Cannot read {}: {error}", path.display()),
-            )
-        })?;
-        let parameters: Parameters = serde_json::from_reader(file).map_err(|error| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
                 format!("Invalid parameters in {}: {error}", path.display()),
             )
-        })?;
-        parameters
-            .into_spec_at(
-                path.parent().unwrap_or_else(|| Path::new(".")),
-                &search_path,
-            )
-            .map_err(|error| {
-                io::Error::new(
-                    error.kind(),
-                    format!("Invalid parameters in {}: {error}", path.display()),
-                )
-            })
-    }
+        })
+}
+
+pub fn save_params(path: &Path, spec: &RenderSpec) -> io::Result<()> {
+    let center = spec.center();
+    let parameters = Parameters {
+        x: center[0],
+        y: center[1],
+        width: spec.span(),
+        xsize: spec.width(),
+        ysize: spec.height(),
+        iterations: spec.iterations(),
+        function: None,
+        formula: Some(spec.formula().input()?),
+    };
+    let mut bytes = serde_json::to_vec_pretty(&parameters).map_err(io::Error::other)?;
+    bytes.push(b'\n');
+    write_file(path, |file| file.write_all(&bytes))
+}
+
+pub fn write_file(path: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let temporary = path.with_extension(format!(
+        "tmp-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let result = (|| {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)?;
+        let result = write(&mut file).and_then(|_| file.sync_all());
+        drop(file);
+        let result = result.and_then(|_| fs::rename(&temporary, path));
+        if result.is_err() {
+            if let Err(error) = fs::remove_file(&temporary) {
+                eprintln!("Cannot clean up {}: {error}", temporary.display());
+            }
+        }
+        result
+    })();
+    result.map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!("Cannot save {}: {error}", path.display()),
+        )
+    })
 }
 
 fn argument_error(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, format!("{message}\n{USAGE}"))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Parameters {
     x: f64,
@@ -121,7 +177,7 @@ struct Parameters {
     width: f64,
     xsize: u32,
     ysize: u32,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     function: Option<Function>,
     #[serde(default)]
     formula: Option<crate::formula::Input>,
@@ -129,7 +185,7 @@ struct Parameters {
     iterations: u32,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 enum Function {
     #[serde(rename = "mandelbrot", alias = "Mandelbrot")]
     Mandelbrot,
@@ -181,6 +237,33 @@ impl Parameters {
 }
 
 #[cfg(test)]
+pub(crate) struct TestFile(pub PathBuf);
+
+#[cfg(test)]
+impl TestFile {
+    pub fn new(extension: &str) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        Self(std::env::temp_dir().join(format!(
+            "hyperfractal-save-{}-{}.{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed),
+            extension
+        )))
+    }
+}
+
+#[cfg(test)]
+impl Drop for TestFile {
+    fn drop(&mut self) {
+        if let Err(error) = fs::remove_file(&self.0) {
+            if error.kind() != io::ErrorKind::NotFound {
+                eprintln!("Cannot clean up {}: {error}", self.0.display());
+            }
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use hyperfractal::compiler::scalar::{Kernel, FATE_INSIDE};
@@ -188,6 +271,104 @@ mod tests {
 
     fn parse(args: &[&str]) -> io::Result<Options> {
         Options::parse(args.iter().map(OsString::from))
+    }
+
+    #[test]
+    fn saving_parameters_round_trips_the_view_and_all_core_values_and_function_overrides() {
+        use hyperfractal::compiler::typed::Constant;
+        let library = crate::formula::fixture_library();
+        let selection = library
+            .select("Dynamic", &Default::default(), &Default::default())
+            .unwrap();
+        let mut changed = selection.clone();
+        for (name, value) in [
+            ("@scale", Constant::Float(1.25)),
+            ("@offset", Constant::Complex([0.125, -0.25])),
+            ("@limit", Constant::Int(7)),
+            ("@enabled", Constant::Bool(false)),
+            ("@mode", Constant::Int(1)),
+        ] {
+            let id = selection
+                .definition
+                .parameters()
+                .iter()
+                .find(|p| p.name == name)
+                .unwrap()
+                .id;
+            changed = changed.with_value(id, value).unwrap();
+        }
+        changed = changed
+            .with_function(selection.definition.function_parameters()[0].id, "cos")
+            .unwrap();
+        let spec = RenderSpec::new(19, 11, [1.25, -0.5], 0.75, 77, changed).unwrap();
+        let file = TestFile::new("params");
+        save_params(&file.0, &spec).unwrap();
+        let loaded = load_params(&file.0, &crate::formula::SearchPath::default()).unwrap();
+        assert_eq!(
+            (
+                loaded.width(),
+                loaded.height(),
+                loaded.center(),
+                loaded.span(),
+                loaded.iterations()
+            ),
+            (19, 11, [1.25, -0.5], 0.75, 77)
+        );
+        for parameter in spec
+            .formula()
+            .definition
+            .parameters()
+            .iter()
+            .filter(|p| p.datatype.is_core())
+        {
+            let restored = loaded
+                .formula()
+                .definition
+                .parameters()
+                .iter()
+                .find(|p| p.name == parameter.name)
+                .unwrap();
+            assert_eq!(
+                loaded.formula().value(restored),
+                spec.formula().value(parameter)
+            );
+        }
+        assert_eq!(
+            loaded
+                .formula()
+                .function(loaded.formula().definition.function_parameters()[0].id),
+            "cos"
+        );
+        let json: serde_json::Value = serde_json::from_slice(&fs::read(&file.0).unwrap()).unwrap();
+        assert!(json.get("function").is_none());
+        assert!(Path::new(json["formula"]["file"].as_str().unwrap()).is_absolute());
+    }
+
+    #[test]
+    fn failed_writes_do_not_replace_existing_files() {
+        let file = TestFile::new("params");
+        fs::write(&file.0, b"original").unwrap();
+        assert!(write_file(&file.0, |output| {
+            output.write_all(b"partial")?;
+            Err(io::Error::other("test write failure"))
+        })
+        .is_err());
+        assert_eq!(fs::read(&file.0).unwrap(), b"original");
+    }
+
+    #[test]
+    fn saving_does_not_turn_legacy_source_defaults_into_invalid_overrides() {
+        let formula = TestFile::new("frm");
+        let params = TestFile::new("params");
+        fs::write(&formula.0, "LegacyDefault {\nloop:\nz=#pixel\nbailout:\nfalse\ndefault:\nfloat param threshold\n default=0\n min=1\nendparam\n}\n").unwrap();
+        let selection = crate::formula::Library::load(&formula.0)
+            .unwrap()
+            .select("LegacyDefault", &Default::default(), &Default::default())
+            .unwrap();
+        let spec = RenderSpec::new(1, 1, [0.0, 0.0], 1.0, 2, selection).unwrap();
+        save_params(&params.0, &spec).unwrap();
+        let restored = load_params(&params.0, &crate::formula::SearchPath::default()).unwrap();
+        assert_eq!(restored.formula().definition.name(), "LegacyDefault");
     }
 
     #[test]

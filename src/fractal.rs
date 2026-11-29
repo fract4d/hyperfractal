@@ -222,6 +222,18 @@ impl RenderSpec {
         &self.formula
     }
 
+    pub(crate) fn center(&self) -> [f64; 2] {
+        self.center
+    }
+
+    pub(crate) fn span(&self) -> f64 {
+        self.span
+    }
+
+    pub(crate) fn iterations(&self) -> u32 {
+        self.iterations
+    }
+
     pub(crate) fn with_formula(mut self, formula: crate::formula::Selection) -> Self {
         self.formula = formula;
         self

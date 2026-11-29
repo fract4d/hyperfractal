@@ -29,6 +29,7 @@
 mod analyze;
 pub mod builtins;
 pub mod lexer;
+pub mod scalar;
 pub mod typed;
 pub use analyze::analyze;
 pub mod bindings;

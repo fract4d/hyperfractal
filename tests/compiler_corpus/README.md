@@ -47,6 +47,7 @@ python -m unittest tools.test_export_compiler_corpus
 cargo test --test compiler_corpus
 cargo test --test formula_frontend
 cargo test --test formula_semantics
+cargo test --test formula_scalar
 ```
 
 `--check` is the default and does not modify checked-in fixtures. It reimports the
@@ -54,7 +55,8 @@ legacy frontend and independently evaluates every entry and extracted test input
 missing/added/changed sources, entries, diagnostics, or oracle implementation
 fingerprints cause a nonzero exit status. Run this in compatibility CI wherever
 the legacy checkout is available. Rust-only CI checks fixture/source fingerprints,
-identities, schemas, coverage, and diagnostic consistency, **not compilation**.
+identities, schemas, coverage, and diagnostic consistency in `compiler_corpus`;
+the separate frontend/semantic/scalar suites run the Rust implementation.
 The Python tests exercise missing-entry, new-failure, and unexpected-success drift.
 The stage-2 frontend test runs the actual Rust preprocessor, lexer, and generated
 parser against these fixtures. It checks full normalized syntax for migrated
@@ -70,6 +72,15 @@ Warning messages/counts are compared independently of diagnostic ordering and
 legacy synthetic line numbers; Rust diagnostics use original-source locations.
 Migrated error cases check outcomes and meaningful source lines, not legacy
 temporary names or canonical control-flow IR shape.
+
+The phase-4 scalar suite compiles and verifies all 455 eligible default-bound
+orbit definitions. The remaining 78 entries have explicit outcomes: 36 unsupported
+executable definitions, 41 outside the orbit ABI, and the known semantic failure.
+`cargo test --test formula_scalar compiler_corpus -- --nocapture` prints rejection
+reasons. Separate execution tests compare Mandelbrot/Burning Ship states with
+independent scalar references and exercise control flow, coercions, math domains,
+function specialization, parameter snapshots, counters/fate, and cancellation.
+This is not a claim of execution equivalence for every compiled corpus entry.
 
 Production builtin signature data is generated independently of these fixtures:
 
@@ -101,12 +112,14 @@ listed under `unextracted_inputs`; methods testing Python-only data structures
 may have no formula-string input. Type/overload facts are exported directly as
 portable language tables rather than retaining Python objects.
 
-Execution cases preserve legacy assertions' expected stdout and section, where
-statically available, but **have not been compiled or executed here**. `null`
+Migrated legacy execution cases preserve assertions' expected stdout and section,
+where statically available, but **have not been compiled or executed by the scalar
+suite**. `null`
 stdout means a dynamically constructed reference, not an expected runtime result.
 Successful C generation does not establish successful native compilation,
-execution, or Cranelift lowering. Those stages remain explicitly unverified /
-not implemented, and the feature matrix reports zero native-verified entries.
+execution, or Cranelift lowering. Legacy native-C execution remains explicitly
+unverified, and the oracle feature matrix reports zero native-verified entries;
+the Rust scalar suite's compilation/execution coverage is reported separately.
 
 The migrated `repeat/until` parser case also includes an independent analysis
 probe documenting the legacy semantic gap. A `global` section can be translated,

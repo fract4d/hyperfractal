@@ -68,7 +68,7 @@ takes the absolute values of both components of `z` before squaring on each
 iteration: `z = (abs(Re(z)) + i*abs(Im(z)))^2 + c`.
 Both escape when the squared magnitude exceeds four.
 Default parameters are set by `RenderSpec::mandelbrot()` in `src/fractal.rs`;
-additional configuration widgets, drag-to-pan, formula compilation, and GPU calculation are
+additional configuration widgets, drag-to-pan, user-formula viewer integration, and GPU calculation are
 not implemented yet. Requested dimensions must be between 1 and 4096 on each
 axis and fit the active GPU's texture limits.
 
@@ -229,6 +229,51 @@ can be checked or refreshed with:
 python tools\export_builtin_registry.py C:\path\to\gnofract4d
 python tools\export_builtin_registry.py C:\path\to\gnofract4d --update
 ```
+
+### Scalar formula execution (phase 4)
+
+`compiler::scalar::Kernel::compile(&bindings)` specializes an analyzed orbit
+definition into an owned Cranelift kernel. Bool/int/float/complex expressions,
+projection stores, nested if/while, and side-effecting short circuits use SSA
+variables and explicit blocks. Elementary operations are inlined; transcendental
+operations use fixed direct host-ABI helpers, not runtime function-parameter
+dispatch. Arithmetic order and legacy complex branch conventions are preserved.
+
+Create an immutable numeric snapshot with `kernel.parameter_block(&bindings)`,
+then call `kernel.call(&context, &parameters, &cancelled)` with a scalar `Context`
+and `AtomicU32` cancellation flag. Context supplies pixel/zwpixel/center,
+magnification, tolerance, and a nonnegative maximum iteration count. Numeric
+binding changes create another snapshot without recompilation; function-choice
+changes require another kernel. Kernels own their executable memory and may
+outlive the source definition. Keep compilation and calls on the owning worker.
+
+The result separates stop `status`, formula-visible `numiter`, actual body
+`steps`, final `fate`, `inside`, `solid`, `index`, and `z`. The legacy orbit is a
+do-while: it executes once even at a zero limit, and a failing bailout breaks
+before incrementing `numiter`. Inside/stop classification is computed before
+final code; final may modify the counter or fate, including the `0x20` inside bit.
+Cancellation polls the orbit and every user-while backedge, including init/final.
+Cancellation and arithmetic errors skip final and return the current state.
+Invalid integer remainder/abs/conversion operations return `ArithmeticError`
+rather than trapping; floating NaN/Inf follows the formula's comparisons.
+
+Bundled formulas continue while magnitude squared is **less than four**.
+This deliberately differs from the existing viewer's **greater-than-four**
+escape rule and one-based count. Viewer/CLI integration and count conversion are
+phase 5; existing rendering kernels and PNG expectations remain unchanged.
+
+Run `cargo test --test formula_scalar` for execution, parameter snapshots,
+function specialization/ownership, math domains, and cancellation. For the
+compile-only corpus report:
+
+```text
+cargo test --test formula_scalar compiler_corpus -- --nocapture
+```
+
+All 455 eligible default-bound orbit definitions compile and verify. The other
+78 entries have explicit outcomes: 36 unsupported executable definitions, 41
+outside the orbit ABI, and the known OrbitTrace semantic error. Corpus-wide
+compilation does not imply corpus-wide numerical execution equivalence.
 
 Python is needed only for regeneration, not building or running the Rust compiler.
 Cranelift generation and user-formula CLI/viewer rendering remain later phases;
